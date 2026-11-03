@@ -26,7 +26,7 @@ test("the edge the player's own play earned stands apart from the score, and say
     ...toolRows("roll", { ability: "charisma", dc: 15, edge: 3 }, { who: "Ken", ability: "charisma", roll: 12, total: 14, for_play: "+3", dc: 15, success: false }),
     ...toolRows("roll", { ability: "charisma", dc: 12, edge: 2 }, { who: "Ken", ability: "charisma", roll: 12, total: 15, for_play: "+2", dc: 12, success: true }),
     ...toolRows("roll", { with: "item:4", against: "person:9", edge: 1 }, {
-      who: "Ken", with: "an iron sword", runs_on: "strength", roll: 10, total: 13, for_play: "+1", against: "Hob", their_guard: 13, success: true }),
+      who: "Ken", blow: true, with: "an iron sword", runs_on: "strength", roll: 10, total: 13, for_play: "+1", against: "Hob", their_total: 12, success: true }),
   ]);
   assert.deepEqual([(made as any).mod, (made as any).edge, (made as any).turned], [-1, 3, undefined]);
   assert.deepEqual([(plain as any).edge, (plain as any).turned], [2, undefined], "it would have passed without the edge");
@@ -135,8 +135,8 @@ test("a score raised, a foe brought down counting itself, and a foe's working on
     ...toolRows("choose_ability", { score: "strength" }, { raised: "strength", was: 15, now: 16, highest: 21 }),
     ...toolRows("hurt", { who: "person:9", amount: 8 }, { who: "Stenric", hp: "0/14", dead: true,
       xp: { gained: 450, xp: 900, level: 3, new_level: true, why: "brought down Stenric" } }),
-    ...toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Vidar", used: "Hex Bolt", runs_on: "intelligence", roll: 14, total: 17,
-      for_play: "+0", against: "Jaron", their_guard: 15, success: true, damage: 7, damage_dice: "2d6", damage_rolls: [3, 4], damage_sides: [6, 6] }),
+    ...toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Vidar", blow: true, used: "Hex Bolt", runs_on: "intelligence", roll: 14, total: 17,
+      for_play: "+0", against: "Jaron", their_total: 14, success: true, damage: 7, damage_dice: "2d6", damage_rolls: [3, 4], damage_sides: [6, 6] }),
   ]);
   assert.deepEqual(got[0], { kind: "raised", ability: "strength", was: 15, now: 16 });
   assert.deepEqual(got.slice(1, 3).map((x) => x.kind), ["hurt", "xp"]);
@@ -145,6 +145,74 @@ test("a score raised, a foe brought down counting itself, and a foe's working on
   assert.equal(blow.ability, "intelligence · Hex Bolt");
   assert.equal(blow.blow, true);
   assert.deepEqual(got[4], { kind: "dice", expr: "2d6", rolls: [3, 4], total: 7, why: "Hex Bolt · harm", sides: [6, 6] });
+});
+
+test("a roll met with anything but the dodge says what met it", () => {
+  const r = new StreamReader("Ken");
+  const [mind, dodge] = receipts(r, [
+    ...toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Hob", blow: true, used: "Dread", runs_on: "wisdom", roll: 12, total: 14, against: "Ken", their_score: "wisdom", their_total: 9, success: true }),
+    ...toolRows("roll", { against: "person:9", edge: 0 }, { who: "Ken", blow: true, with: "knife", runs_on: "dexterity", roll: 12, total: 14, against: "Hob", their_score: "dexterity", their_total: 9, success: true }),
+  ]);
+  assert.equal((mind as any).against, "Ken's wisdom 9");
+  assert.equal((dodge as any).against, "Hob 9");
+});
+
+test("a working that catches several shows one roll, one harm, and what became of each", () => {
+  const r = new StreamReader("Ken");
+  const got = receipts(r, toolRows("use_ability", { ability: "Cinder Storm", against: "person:9", also: ["person:8", "person:7"] }, {
+    ability: "Cinder Storm", uses_left: 1, damage_dice: "3d6", damage_rolls: [4, 5, 6], damage_sides: [6, 6, 6], rolled: 15,
+    roll: { who: "Ken", ability: "wisdom", roll: 15, total: 19, against: "Hob, Rosk, Ilya", success: true },
+    caught: [
+      { against: "Hob", ref: "person:9", their_total: 9, success: true, damage: 15 },
+      { against: "Rosk", ref: "person:8", their_total: 4, success: true, damage: 12, rolled: 15, guard: 3 },
+      { against: "Ilya", ref: "person:7", their_total: 20, success: false },
+    ] }));
+  assert.deepEqual(got.map((x) => x.kind), ["power", "check", "dice", "blows"]);
+  assert.equal((got[1] as any).against, "Hob, Rosk, Ilya");
+  assert.equal((got[2] as any).total, 15);
+  assert.deepEqual((got[3] as any).blows, [
+    { text: "Hob: hit for 15", hit: true },
+    { text: "Rosk: hit for 12 (15 less 3 guard)", hit: true },
+    { text: "Ilya gets clear (20)", hit: false },
+  ]);
+});
+
+test("a stun and a poison show beside the blow, and poison falling shows as a wound, whatever the call", () => {
+  const r = new StreamReader("Ken");
+  const [power, check, stun] = receipts(r, toolRows("use_ability", { ability: "Snare", against: "person:9" }, {
+    ability: "Snare", uses_left: 1, roll: { who: "Ken", ability: "wisdom", roll: 15, total: 19, against: "Hob", their_total: 9, success: true }, stun: "Hob loses their next turn" }));
+  assert.deepEqual([power.kind, check.kind], ["power", "check"]);
+  assert.deepEqual((stun as any).blows, [{ text: "Hob loses their next turn", hit: true }]);
+  const venom = receipts(r, toolRows("use_ability", { ability: "Venom", against: "person:9" }, {
+    ability: "Venom", uses_left: 1, roll: { who: "Ken", ability: "wisdom", roll: 15, total: 19, against: "Hob", their_total: 9, success: true },
+    damage: 4, rolled: 12, harm_to_come: 8, damage_rolls: [12], damage_sides: [12] }));
+  assert.equal((venom[2] as any).total, 12);
+  assert.deepEqual((venom[3] as any).blows, [{ text: "8 more to come from it", hit: true }]);
+  const fell = receipts(r, toolRows("advance_time", { minutes: 30 }, { time: "day 2", still_at_work: [
+    { who: "Hob", hp: "4/20", amount: 4, why: "Venom" },
+    { who: "Ken", hp: "12/30", amount: 4, why: "Venom" } ] }));
+  assert.deepEqual(fell.map((x) => [x.kind, (x as any).who, (x as any).amount, (x as any).you]), [["hurt", "Hob", 4, false], ["hurt", "Ken", 4, true]]);
+  const held = receipts(r, toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Hob", blow: true, used: "Snare", runs_on: "wisdom", roll: 12, total: 14, against: "Ken", their_total: 9, success: true, stun: "Ken loses their next turn" }));
+  assert.deepEqual((held[1] as any).blows, [{ text: "Ken loses their next turn", hit: true }]);
+});
+
+test("a turn the player lost to a stun is said, before the blows it let in", () => {
+  const r = new StreamReader("Ken");
+  const got = receipts(r, toolRows("roll", { against: "person:9", edge: 0 }, {
+    who: "Ken", blow: true, with: "knife", runs_on: "dexterity", roll: 12, total: 14, against: "Hob", their_total: 9, success: false,
+    turn: { round: 3, lost_turn: "Ken was stunned, and that round went by before this move" }, struck_first: ["Hob (person:9) with a club: 14 against your 9: hits for 3 (you are at 20/30)"] }));
+  assert.deepEqual((got[0] as any).blows, [{ text: "Ken was stunned, and that round went by before this move", hit: true }]);
+  assert.deepEqual(got.map((x) => x.kind), ["blows", "blows", "check"]);
+});
+
+test("an area working that wounds no one says who it caught, with no number for harm", () => {
+  const r = new StreamReader("Ken");
+  const got = receipts(r, toolRows("use_ability", { ability: "Dread Aura", against: "person:9", also: ["person:8"] }, {
+    ability: "Dread Aura", uses_left: 1,
+    roll: { who: "Ken", ability: "wisdom", roll: 15, total: 19, against: "Hob, Rosk", success: true },
+    caught: [ { against: "Hob", their_score: "wisdom", their_total: 9, success: true }, { against: "Rosk", their_score: "wisdom", their_total: 20, success: false } ] }));
+  assert.deepEqual(got.map((x) => x.kind), ["power", "check", "blows"]);
+  assert.deepEqual((got[2] as any).blows, [ { text: "Hob is caught (9)", hit: true }, { text: "Rosk gets clear (20)", hit: false } ]);
 });
 
 test("a working's harm comes die by die with each die's size, once it lands", () => {
@@ -171,7 +239,7 @@ test("in a fight, a new round's order, and the foes who were up striking before 
 test("a foe's blow dealt by its roll wounds the player, and a death after it turns the world back or ends the run", () => {
   const r = new StreamReader("Godda");
   const got = receipts(r, toolRows("roll", { who: "person:1685", against: "player", edge: 2 }, {
-    who: "Eadwin Westbrook", with: "bare hands and bulk", roll: 18, total: 20, against: "Godda", their_guard: 15, success: true,
+    who: "Eadwin Westbrook", blow: true, with: "bare hands and bulk", roll: 18, total: 20, against: "Godda", their_total: 14, success: true,
     damage: 19, dealt: "the blow is dealt: Godda is at 0/19, dead", your_hp: "0/19",
     turned_back: "Godda died, and the world turned back to day 2, 08:20 (morning), at Wold Keep: what came after did not happen.", lives_left: 1,
   }));
@@ -181,3 +249,38 @@ test("a foe's blow dealt by its roll wounds the player, and a death after it tur
   const [, last] = receipts(r, toolRows("hurt", { amount: 99 }, { who: "Godda", hp: "0/19", dead: true, died: "Godda is dead, their last life spent." }));
   assert.deepEqual(last, { kind: "died", name: "Godda" });
 });
+
+test("a blow beats what the other side rolled, and what the guard took off shows beside what was rolled", () => {
+  const r = new StreamReader("Ken");
+  const got = receipts(r, toolRows("roll", { against: "person:9", edge: 0 }, {
+    who: "Ken", blow: true, with: "longsword", runs_on: "strength", roll: 12, total: 15, for_play: "+0", against: "Hob", their_total: 9, success: true,
+    damage: 4, rolled: 7, guard: 3, damage_dice: "1d8+2", damage_rolls: [5], damage_sides: [8] }));
+  assert.equal((got[0] as any).against, "Hob 9");
+  assert.equal((got[0] as any).blow, true);
+  assert.deepEqual([(got[1] as any).total, (got[1] as any).guard], [7, 3]);
+});
+
+test("a blow the guard turned wounds nobody, on either side", () => {
+  const r = new StreamReader("Ken");
+  const atMe = receipts(r, toolRows("roll", { who: "person:9", against: "player", edge: 0 }, {
+    who: "Hob", blow: true, with: "club", runs_on: "strength", roll: 12, total: 14, for_play: "+0", against: "Ken", their_total: 9, success: true,
+    damage: 0, rolled: 3, guard: 3, damage_rolls: [3], damage_sides: [6], your_hp: "30/30", dealt: "the blow is dealt" }));
+  assert.deepEqual(atMe.map((x) => x.kind), ["check", "dice"]);
+  assert.deepEqual(receipts(r, toolRows("hurt", { who: "person:9", amount: 0 }, { who: "Hob", hp: "20/20" })), []);
+  assert.deepEqual(receipts(r, toolRows("hurt", { who: "person:9", amount: 0 }, { who: "Hob", hp: "20/20", turns_on_you: true })).map((x) => x.kind), ["hurt"]);
+});
+
+test("a contest must beat what the other side rolled, and says when the edge made it", () => {
+  const r = new StreamReader("Ken");
+  const [made, tied] = receipts(r, [
+    ...toolRows("roll", { ability: "charisma", against: "person:9", edge: 2 }, {
+      who: "Ken", ability: "charisma", roll: 8, total: 11, for_play: "+2", against: "Hob", their_total: 10, success: true }),
+    ...toolRows("roll", { ability: "charisma", against: "person:9", edge: 2 }, {
+      who: "Ken", ability: "charisma", roll: 9, total: 12, for_play: "+2", against: "Hob", their_total: 9, success: true }),
+  ]);
+  assert.equal((made as any).against, "Hob 10");
+  assert.equal((made as any).turned, true);
+  assert.equal((made as any).blow, undefined);
+  assert.equal((tied as any).turned, undefined, "ten beats nine without the edge");
+});
+

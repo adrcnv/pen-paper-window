@@ -22,7 +22,7 @@ export function helpView(settings: Settings, change: (patch: Partial<Settings>) 
     ...(["hostile", "guarded", "neutral", "warm", "trusting"] as Stance[]).map((s) => h("span", { class: `q-${s}` }, `“${s}”`)));
   return [
     h("h3", null, "playing"),
-    h("p", null, "Type what your character does, and put what they say in \"quotes\". The DM tells what happens; the panels on the right show the world as it stands. Hover a name to see who someone is, and click a person, a thing or a ware in the scene to look closer."),
+    h("p", null, "Type what your character does, and put what they say in \"quotes\". The DM tells what happens; the panels on the right show the world as it stands. Hover a name to see who someone is, and click a person, a thing or a ware in the scene to look closer. The little drawing under a place's name is its chart, with you in gold: hover it for what stands there, click it for every name and the roads out. What you carry opens on a click too: how it fights, and equipping it."),
     h("p", null, "Enter sends, and Shift+Enter starts a new line. Esc stops the DM, and a click on the story shows the rest of it at once."),
     h("h3", null, "settings"),
     h("dl", { class: "help" },

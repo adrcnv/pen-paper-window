@@ -35,6 +35,11 @@ const typewriter = new Typewriter();
 const panels = new Panels(() => bridge.map(), () => bridge.atlas(), () => bridge.lore(), { get: () => bridge.dm(), set: (m, e) => bridge.setDm(m, e) });
 panels.onSettings = (patch) => change(patch);
 panels.onMenu = () => void bridge.toMenu();
+panels.onEquip = async (item, takeOff) => {
+  if (busy) return; // the DM's turn holds the world
+  const out = await bridge.equip(item, takeOff);
+  if (out?.board) panels.update(out.board);
+};
 const flair = new Flair(particles);
 const receipts = new Receipts({
   particles, screen,

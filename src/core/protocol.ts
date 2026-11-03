@@ -46,7 +46,7 @@ export interface Status {
   hp?: string; // "14/20"
   coins?: number;
   fight?: number; // how many are fighting the player where they stand, while a fight is on
-  turn?: { round: number; order: { name: string; roll: number; gone?: boolean; up?: boolean; you?: boolean }[] }; // the fight's round, in initiative order
+  turn?: { round: number; order: { name: string; roll: number; gear?: number; gone?: boolean; up?: boolean; you?: boolean }[] }; // the fight's round, in initiative order; gear: what they wear and hold added to the roll
   lives?: { left: number; of: number }; // a death before the last turns the world back
   setting?: Setting;
   quiet_until?: number; // the world beyond the player's sight rests for the day, until this time (seconds)
@@ -87,9 +87,26 @@ export interface Scene {
   things: { name: string; has_writing?: boolean; rarity?: Rarity; fights?: string }[];
   wares: { name: string; price: string; rarity?: Rarity; fights?: string }[];
   ways: { name: string; kept_by?: string }[];
-  beyond: { name: string; way: string }[];
+  beyond: { name: string; way: string; towards?: string }[]; // towards: north, north-east, and so on
+  chart?: ChartPlace; // a server from before the chart sends none
   road?: { between: string[]; water?: boolean; spot?: boolean }; // on a road between two towns, or a spot by it
   board?: { text: string; holds: number; done?: boolean }[]; // the town's bills, where the player stands at its board
+}
+
+// The place the player is in as a front end draws it, from the root down:
+// what the way here has shown, with what leads on from each.
+export interface ChartPlace {
+  name: string;
+  kind?: string; // what sort of place, to draw it by: as Setting's scene
+  size?: string; // a settlement's: hamlet, village, town, city
+  kept_by?: string;
+  here?: true;
+  way?: true; // on the way from the root to where the player stands
+  how?: string; // in a place to explore, how the way into it goes
+  one_way?: true; // a drop: no way back up
+  unseen?: true; // a room nobody has stood in: what lies past it is not known
+  exit?: true; // a way out to daylight
+  under?: ChartPlace[];
 }
 
 export interface Sheet {
@@ -102,7 +119,11 @@ export interface Sheet {
   next_xp: number;
   abilities: { name: string; score: number; mod: number }[];
   powers: Power[];
-  carrying: { name: string; has_writing?: boolean; rarity?: Rarity; left?: number; fights?: string }[]; // left: arrows still to loose; fights: its harm or guard
+  guard?: number; // what all they wear takes off a landed blow
+  harm_to_come?: number; // what is still to fall on them by itself
+  initiative?: number; // what they add to the initiative roll, Dexterity and gear
+  // left: arrows still to loose; fights: its harm or guard; equipped: where it is worn or held; ref: it can be worn or held
+  carrying: { name: string; has_writing?: boolean; rarity?: Rarity; left?: number; fights?: string; equipped?: string; ref?: string }[];
 }
 
 // One of the character's abilities, under the name the world gave it, with
@@ -119,6 +140,9 @@ export interface Power {
   every?: number; // levels between growths
   now?: string; // its dice at the character's level, grown
   runs_on?: string; // the ability score it runs on
+  met_with?: string; // the score whoever it is aimed at resists it with
+  armour_no_help?: boolean; // what they wear takes nothing off it
+  status?: string; // what it leaves on them that the engine holds to: stun, poison
 }
 
 export interface KnownPerson {
@@ -242,7 +266,7 @@ export interface CallingOption {
   leans_on?: string; // the score its work leans on
   hardiness?: number; // its hit die
   carries?: string[]; // what it sets out with, by the world's names
-  first: { id: string; name: string; what: string; kind?: string; range?: string; uses?: number; dice?: string; per_level?: string; every?: number }[];
+  first: { id: string; name: string; what: string; kind?: string; range?: string; uses?: number; dice?: string; per_level?: string; every?: number; met_with?: string; armour_no_help?: boolean; status?: string }[];
 }
 // How the six may be spread from points: a pool, the least, the most, and
 // each score's own most where a people leans.
@@ -315,6 +339,9 @@ export interface LevelAbility {
   every?: number; // levels between growths
   from?: number; // the level it is learned from
   runs_on?: string;
+  met_with?: string;
+  armour_no_help?: boolean;
+  status?: string;
 }
 export interface LevelOptions {
   level: number;
@@ -344,7 +371,7 @@ export type Receipt =
   | { kind: "check"; who: string | null; ability: string; roll: number; mod: number; total: number; against: string;
       success: boolean; critical: boolean; fumble: boolean; why?: string; blows: Blow[];
       edge?: number; turned?: boolean; blow?: boolean } // edge: what the DM weighed the play behind the roll at (0 too); turned: it decided the roll
-  | { kind: "dice"; expr: string; rolls: number[]; total: number; why?: string; sides?: number[] } // sides: each die's, beside its face
+  | { kind: "dice"; expr: string; rolls: number[]; total: number; why?: string; sides?: number[]; guard?: number } // sides: each die's, beside its face; guard: what came off the total
   | { kind: "hurt"; who: string; you: boolean; amount: number; hp: string; down: boolean; turnsOnYou: boolean }
   | { kind: "coins"; delta: number; party: string; towardDebts: boolean }
   | { kind: "item"; name: string; gained: boolean; party: string }

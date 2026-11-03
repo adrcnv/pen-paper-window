@@ -3,7 +3,7 @@ import type { Bringable, CallingOption, CharacterOptions, PeopleOption, Spread }
 import { h, settled, sleep } from "./dom.ts";
 import type { Particles } from "./fx/particles.ts";
 import type { Screen } from "./fx/screen.ts";
-import { modClass, modOf, signed, stampMod } from "./mods.ts";
+import { modClass, modOf, resisted, signed, stampMod } from "./mods.ts";
 import { HARDY } from "./panels.ts";
 
 // The player makes their character here, before the DM says a word: their
@@ -350,7 +350,7 @@ class Creation {
     this.els.firsts.replaceChildren(...c.first.map((a) => {
       const chip = h("button", { type: "button", class: "first", "data-id": a.id, title: a.what },
         h("span", { class: "fname" }, a.name),
-        h("span", { class: "fmeta" }, [a.kind, a.dice, a.per_level ? `grows ${a.per_level} every ${a.every ?? 3} lvl` : null, a.uses ? `${a.uses}× a rest` : null].filter(Boolean).join(" · ")),
+        h("span", { class: "fmeta" }, [a.kind, a.dice, a.per_level ? `grows ${a.per_level} every ${a.every ?? 3} lvl` : null, a.uses ? `${a.uses}× a rest` : null, ...resisted(a)].filter(Boolean).join(" · ")),
         h("span", { class: "fwhat" }, a.what));
       chip.addEventListener("click", () => this.pick(a.id, chip));
       return chip;

@@ -70,6 +70,9 @@ export interface Bridge {
   // the next words. The board as it stands after them.
   levelOptions(): Promise<LevelOptions | null>;
   chooseLevel(picks: LevelPick[]): Promise<(Chosen & { board?: Board }) | null>;
+  // Something the player carries put on or taken off in the window; the DM
+  // hears of it with the next words. The board as it stands after.
+  equip(item: string, takeOff: boolean): Promise<(Chosen & { board?: Board }) | null>;
   // The run over: begin again from the world's first morning, or as
   // someone new in it as it stands. A new conversation follows.
   beginAgain(how: "start" | "on"): Promise<Begun | null>;

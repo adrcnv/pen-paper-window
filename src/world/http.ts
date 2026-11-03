@@ -136,6 +136,10 @@ export class HttpWorld implements World {
     return this.post<Chosen>("/level", { picks });
   }
 
+  equip(item: string, takeOff: boolean): Promise<Chosen> {
+    return this.post<Chosen>("/equip", { item, take_off: takeOff });
+  }
+
   beginAgain(how: "start" | "on"): Promise<Begun> {
     return this.post<Begun>("/begin", { how });
   }

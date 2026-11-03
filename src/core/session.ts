@@ -44,6 +44,7 @@ export interface World {
   bringCharacter(run: string): Promise<Made>;
   levelOptions(): Promise<LevelOptions>;
   chooseLevel(picks: LevelPick[]): Promise<Chosen>;
+  equip(item: string, takeOff: boolean): Promise<Chosen>;
   beginAgain(how: "start" | "on"): Promise<Begun>;
 }
 
@@ -245,6 +246,16 @@ export class Session {
   // the player's next words, and the board shows them now.
   async chooseLevel(picks: LevelPick[]): Promise<Chosen> {
     const out = await this.world.chooseLevel(picks);
+    if (out.tell) {
+      this.told.push(out.tell);
+      this.board = await this.world.board();
+    }
+    return out;
+  }
+
+  // Something put on or taken off in the window: the same.
+  async equip(item: string, takeOff: boolean): Promise<Chosen> {
+    const out = await this.world.equip(item, takeOff);
     if (out.tell) {
       this.told.push(out.tell);
       this.board = await this.world.board();

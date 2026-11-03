@@ -54,6 +54,7 @@ export class StreamReader {
     const out: Receipt[] = [];
     // In a fight: a new round's order, and the foes who were up striking first.
     if (r.turn && typeof r.turn === "object" && r.turn.new) out.push({ kind: "round", round: Number(r.turn.round), order: String(r.turn.order ?? "") });
+    if (r.turn && typeof r.turn === "object" && r.turn.lost_turn) out.push({ kind: "blows", blows: [{ text: String(r.turn.lost_turn), hit: true }] });
     if (Array.isArray(r.struck_first) && r.struck_first.length) out.push({ kind: "blows", blows: blowsOf(r.struck_first) });
     switch (name) {
       case "roll":
@@ -61,34 +62,40 @@ export class StreamReader {
           out.push({ kind: "dice", expr: String(r.dice), rolls: (r.rolls ?? []).map(Number), total: Number(r.total), why: r.why, ...sided(r.sides) });
         } else {
           const blows = blowsOf(r.foes_strike ?? []);
-          // A blow names its weapon (or the working a foe used) and the score it went on, and lands against a guard.
+          // A blow names its weapon (or the working a foe used) and the score it went on.
           const ability = r.runs_on ? `${r.runs_on} · ${r.used ?? r.with}` : String(r.ability ?? r.with ?? "");
-          const theirs = r.their_guard != null ? `guard ${r.their_guard}` : (r.their_total ?? "");
+          // The score they met it with, when it isn't the dodge everyone expects.
+          const score = r.their_score && r.their_score !== "dexterity" ? `'s ${r.their_score}` : "";
+          const theirs = `${score} ${r.their_total ?? ""}`;
           // What the DM gave or took for the play behind the roll, and whether it was the difference.
           const judged = r.for_play != null;
           const edge = judged ? Number(r.for_play) || 0 : 0;
-          const bar = r.dc ?? r.their_guard ?? (r.their_total != null ? Number(r.their_total) + 1 : null);
+          const bar = r.dc ?? (r.their_total != null ? Number(r.their_total) + 1 : null);
           const turned = bar != null && (Number(r.total) >= Number(bar)) !== (Number(r.total) - edge >= Number(bar));
           out.push({
             kind: "check", who: r.who === me ? null : (r.who ?? null), ability,
             roll: Number(r.roll), mod: Number(r.total) - Number(r.roll) - edge, total: Number(r.total),
-            against: r.dc != null ? `DC ${r.dc}` : `${r.against ?? ""} ${theirs}`.trim(),
+            against: r.dc != null ? `DC ${r.dc}` : `${r.against ?? ""}${theirs}`.trim(),
             success: !!r.success, critical: !!r.critical, fumble: !!r.fumble, why: r.why, blows,
             ...(judged ? { edge, ...(turned ? { turned } : {}) } : {}),
-            ...(r.their_guard != null ? { blow: true } : {}),
+            ...(r.blow ? { blow: true } : {}),
           });
           if (r.damage != null) {
-            out.push({ kind: "dice", expr: String(r.damage_dice ?? r.used ?? "harm"), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.damage),
-                       why: r.used ? `${r.used} · harm` : "harm", ...sided(r.damage_sides) });
+            out.push({ kind: "dice", expr: String(r.damage_dice ?? r.used ?? "harm"), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.rolled ?? r.damage),
+                       why: r.used ? `${r.used} · harm` : "harm", ...sided(r.damage_sides), ...guarded(r) });
           }
+          if (riders(r).length) out.push({ kind: "blows", blows: riders(r) });
           // A blow rolled at the player is dealt by its roll.
-          if (r.your_hp) out.push({ kind: "hurt", who: me ?? "", you: true, amount: Number(r.damage), hp: String(r.your_hp),
+          if (r.your_hp && Number(r.damage) > 0) out.push({ kind: "hurt", who: me ?? "", you: true, amount: Number(r.damage), hp: String(r.your_hp),
                                     down: /, down/.test(String(r.dealt ?? "")), turnsOnYou: false });
         }
         break;
       case "hurt":
-        out.push({ kind: "hurt", who: String(r.who), you: r.who === me, amount: Number(args.amount ?? 0), hp: String(r.hp ?? ""),
-                   down: !!r.down, turnsOnYou: !!r.turns_on_you });
+        // A blow the guard turned wounds nobody: only what it set off shows.
+        if (Number(args.amount ?? 0) !== 0 || r.turns_on_you) {
+          out.push({ kind: "hurt", who: String(r.who), you: r.who === me, amount: Number(args.amount ?? 0), hp: String(r.hp ?? ""),
+                     down: !!r.down, turnsOnYou: !!r.turns_on_you });
+        }
         // A foe the player brought down counts itself.
         if (r.xp && Number(r.xp.gained) > 0) out.push({ kind: "xp", gained: Number(r.xp.gained), why: r.xp.why, level: r.xp.new_level ? Number(r.xp.level) : undefined });
         break;
@@ -111,10 +118,12 @@ export class StreamReader {
         out.push({ kind: "power", name: String(r.ability), usesLeft: r.uses_left, learned: false });
         if (r.roll && typeof r.roll === "object") out.push(...this.receipts("roll", {}, r.roll));
         // Its harm, die by die, when it lands (or needs no landing).
-        if (r.damage != null && (!r.roll || r.roll.success)) {
-          out.push({ kind: "dice", expr: String(r.damage_dice ?? ""), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.damage),
-                     why: String(r.ability), ...sided(r.damage_sides) });
+        if ((r.damage ?? r.rolled) != null && (!r.roll || r.roll.success)) {
+          out.push({ kind: "dice", expr: String(r.damage_dice ?? ""), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.rolled ?? r.damage),
+                     why: String(r.ability), ...sided(r.damage_sides), ...guarded(r) });
         }
+        if (Array.isArray(r.caught)) out.push({ kind: "blows", blows: r.caught.map(caughtBlow) });
+        if (riders(r).length) out.push({ kind: "blows", blows: riders(r) });
         break;
       case "choose_ability":
         if (r.raised) out.push({ kind: "raised", ability: String(r.raised), was: Number(r.was), now: Number(r.now) });
@@ -142,6 +151,8 @@ export class StreamReader {
         if (args.action === "open" && r.terms) out.push({ kind: "deal", terms: String(r.terms) });
         break;
     }
+    // Harm that goes on falls by itself, whatever the call.
+    if (Array.isArray(r.still_at_work)) for (const b of r.still_at_work) out.push(...this.receipts("hurt", { amount: b.amount }, b));
     // Whatever the call, a death comes after what led to it.
     if (r.turned_back) out.push({ kind: "turnedBack", text: String(r.turned_back), left: Number(r.lives_left ?? 0) });
     if (r.died) out.push({ kind: "died", name: me ?? "" });
@@ -151,7 +162,26 @@ export class StreamReader {
 
 // Foes' blows as the server tells them: a line each, a hit saying "hits for".
 function blowsOf(lines: unknown[]): Blow[] {
-  return lines.map((b) => ({ text: String(b).replace(/ \(person:\d+\)/, ""), hit: String(b).includes("hits for") }));
+  return lines.map((b) => ({ text: String(b).replace(/ \(person:\d+\)/, ""), hit: /hits for|loses their next turn/.test(String(b)) }));
+}
+
+// One of several a working caught: clear of it, or what it did to them.
+function caughtBlow(c: Json): Blow {
+  if (!c.success) return { text: `${c.against} gets clear (${c.their_total})`, hit: false };
+  if (c.damage == null) return { text: c.stun ? String(c.stun) : `${c.against} is caught (${c.their_total})`, hit: !/does not take/.test(String(c.stun ?? "")) };
+  const more = c.harm_to_come ? `, with ${c.harm_to_come} more to come from it` : (c.guard ? ` (${c.rolled} less ${c.guard} guard)` : "");
+  return { text: `${c.against}: hit for ${c.damage}${more}${c.stun ? `; ${c.stun}` : ""}`, hit: true };
+}
+
+// What a working left on the one it landed on, beside its harm.
+function riders(r: Json): Blow[] {
+  return [...(r.stun ? [{ text: String(r.stun), hit: !/does not take/.test(String(r.stun)) }] : []),
+    ...(r.harm_to_come ? [{ text: `${r.harm_to_come} more to come from it`, hit: true }] : [])];
+}
+
+// What the guard of whoever was struck took off a blow.
+function guarded(r: Json): { guard?: number } {
+  return r.guard != null ? { guard: Number(r.guard) } : {};
 }
 
 // Each die's sides, when the server said them.

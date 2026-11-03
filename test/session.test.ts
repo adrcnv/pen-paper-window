@@ -20,6 +20,7 @@ function world(boards: Board[]): World & { painted: string[] } {
     bringCharacter: async () => ({ tell: "Yuno is brought." }),
     levelOptions: async () => ({ level: 2, picks: 1, abilities: [], scores: [] }),
     chooseLevel: async () => ({ tell: "At level 2 the player chose in the window: raised strength to 16." }),
+    equip: async () => ({ tell: "The player, in the window: took off the plate." }),
     beginAgain: async () => ({ begun: "in the world as it stands" }),
   };
 }
@@ -163,6 +164,18 @@ test("a turn that brings a new level asks for its choice in the window, and the 
   assert.equal((events.findLast((e) => e.type === "turn") as any).input, "I walk on", "the player sees only their own words");
   await s.turn("and on");
   assert.equal(inputs.at(-1), "and on", "told once");
+});
+
+test("something put on in the window reaches the DM with the next words, once", async () => {
+  const inputs: string[] = [];
+  const s = new Session(backend(true, inputs), world([day(1), day(1), day(1)]), () => {});
+  await s.open();
+  const out = await s.equip("item:9", true);
+  assert.match(out.tell ?? "", /took off the plate/);
+  await s.turn("I wade in");
+  assert.equal(inputs.at(-1), "The player, in the window: took off the plate.\n\nI wade in");
+  await s.turn("and on");
+  assert.equal(inputs.at(-1), "and on");
 });
 
 test("a choice made while the DM is still answering waits for the turn after", async () => {

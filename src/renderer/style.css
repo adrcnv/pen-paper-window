@@ -194,6 +194,8 @@ body.fx-full .turn.now .c.on.q-warm { animation: ink-in 0.42s cubic-bezier(.2, .
 .die.pip.low { color: var(--faint); }
 .chip.dice .flat { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .chip.dice .eq { color: var(--faint); }
+.chip .guard-off { color: var(--dim); font-variant-numeric: tabular-nums; }
+.chip .guard-off b { color: var(--ink); }
 .chip.dice .dtotal { display: inline-block; font-size: 1.08em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .verdict { opacity: 0; transition: opacity 0.25s; font-weight: 700; letter-spacing: 0.04em; }
 .verdict.shown { opacity: 1; }
@@ -321,6 +323,7 @@ button.dm-line:hover { color: var(--ink-soft); }
 #panel .init { font-size: 0.82rem; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink-soft); }
 #panel .init b { font-variant-numeric: tabular-nums; color: var(--dim); margin-right: 2px; }
 #panel .init.you { color: var(--place); }
+#panel .init-gear { color: var(--dim); font-size: 0.9em; }
 #panel .init.gone { opacity: 0.45; }
 #panel .init.up { border-color: var(--gold); color: var(--ink); box-shadow: 0 0 12px rgba(255, 215, 122, 0.25); }
 #panel .init.up b { color: var(--gold); }
@@ -396,6 +399,9 @@ button.dm-line:hover { color: var(--ink-soft); }
 .stat .s { font-family: var(--caps); font-size: 1.45rem; color: var(--ink); line-height: 1.2; }
 .stat .m { font-size: 0.82rem; }
 .stat .m:not(.mod) { color: var(--dim); }
+#panel .gear-line { margin-top: 8px; font-size: 0.86rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+#panel .wear { font: inherit; font-size: 0.8rem; cursor: pointer; margin-top: 4px; padding: 1px 9px; border-radius: 9px; border: 1px solid var(--line); background: none; color: var(--ink-soft); }
+#panel .wear:hover { border-color: rgba(255, 215, 122, 0.45); color: var(--ink); }
 #panel ul.powers li.power { display: block; margin-bottom: 0.7rem; }
 .power-head { display: flex; align-items: baseline; gap: 6px; }
 .power-head .uses { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; font-size: 0.82rem; }
@@ -467,6 +473,50 @@ button.dm-line:hover { color: var(--ink-soft); }
 .atlas-card .name { font-family: var(--serif); font-size: 1.05rem; color: var(--ink); }
 .atlas-card .muted { color: var(--faint); }
 .atlas-card .here { color: var(--gold); margin-top: 3px; }
+/* a place as a chart: its buildings on one street, what is inside below the ground; little in the scene, large over the story */
+.chart { position: relative; margin: 10px 0 0; cursor: pointer; border-radius: 6px; outline: none; }
+.chart:focus-visible { box-shadow: 0 0 0 1px rgba(255, 215, 122, 0.45); }
+.chart-drawing { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-street { stroke: var(--place); stroke-opacity: 0.55; stroke-width: 1.3; stroke-linecap: round; }
+.chart-street.far { stroke-dasharray: 2 4; stroke-opacity: 0.4; }
+.chart-b { stroke: var(--panel-solid); stroke-width: 0.5; paint-order: stroke; transition: fill 0.15s; }
+.chart-b.t0 { fill: color-mix(in srgb, var(--place) 82%, #0c0f18); }
+.chart-b.t1 { fill: color-mix(in srgb, var(--place) 68%, #0c0f18); }
+.chart-b.t2 { fill: color-mix(in srgb, var(--place) 56%, #0c0f18); }
+.chart-stop.on .chart-b, .chart-stop.way .chart-b { fill: #f4dcbe; }
+.chart-stop.here .chart-b { fill: var(--gold); filter: drop-shadow(0 0 3px rgba(255, 215, 122, 0.7)); }
+.chart-link { fill: none; stroke: var(--place); stroke-opacity: 0.5; stroke-width: 1.1; stroke-linejoin: round; }
+.chart-link.way { stroke: var(--gold); stroke-opacity: 0.85; }
+.chart-link.one-way { stroke-dasharray: 3 2.5; }
+.chart-room { fill: var(--place); stroke: var(--place); stroke-width: 1; }
+.chart-room.open { fill: var(--panel-solid); }
+.chart-stop.on .chart-room { fill: #f4dcbe; stroke: #f4dcbe; }
+.chart-stop.here .chart-room { fill: var(--gold); stroke: var(--gold); }
+.chart-you { fill: none; stroke: var(--gold); stroke-width: 1.3; transform-box: fill-box; transform-origin: center; animation: you-pulse 1.8s ease-out infinite; pointer-events: none; }
+.chart-more { position: absolute; top: -2px; right: 0; font-size: 0.82rem; color: var(--faint); transition: color 0.2s; }
+.chart:hover .chart-more { color: var(--gold); }
+.chart-card { z-index: 3; white-space: normal; }
+.chart-card:has(.chart-list) { max-width: 260px; }
+.chart-card:has(.chart-list.long) { width: 290px; max-width: 290px; }
+.chart-list { display: grid; gap: 1px; margin-top: 3px; font-family: var(--serif); font-size: 0.86rem; color: var(--ink-soft); line-height: 1.25; }
+.chart-list.long { display: block; columns: 2; column-gap: 12px; font-size: 0.8rem; }
+.chart-list.long > div { break-inside: avoid; margin-bottom: 2px; }
+.chart-word { all: unset; display: inline-block; cursor: pointer; margin-top: 8px; font-size: 0.8rem; color: var(--dim); text-decoration: underline dotted; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.chart-word:hover { color: var(--ink); }
+.chart-plate { display: grid; gap: 6px; justify-items: center; min-width: min(420px, 80vw); }
+.chart-plate h2 { margin: 0; font-family: var(--caps); font-weight: 700; font-size: 1.5rem; letter-spacing: 0.08em; color: var(--place); }
+.chart-plate .sub { color: var(--dim); font-size: 0.86rem; margin-bottom: 8px; }
+.chart-plate h3 { justify-self: start; margin: 18px 0 2px; font-family: var(--ui); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.chart-large { position: relative; max-width: 100%; }
+.chart-leader { stroke: var(--place); stroke-opacity: 0.3; stroke-width: 0.8; stroke-dasharray: 1 2.5; }
+.chart-name { font-family: var(--serif); font-size: 15px; fill: var(--ink-soft); }
+.chart-name.small { font-size: 14px; fill: var(--ink-soft); }
+.chart-name.here { fill: var(--gold); font-weight: 700; }
+.chart-name.road { fill: var(--place); font-size: 16px; }
+.chart-way { font-family: var(--ui); font-size: 11.5px; fill: var(--dim); }
+.chart-road { fill: none; stroke: var(--place); stroke-opacity: 0.55; stroke-width: 1.4; stroke-linejoin: round; }
+.chart-seal { fill: var(--gold); stroke: var(--panel-solid); stroke-width: 2; }
+.chart-north { font-family: var(--caps); font-size: 12px; fill: var(--faint); }
 .help dt { color: var(--gold); font-size: 0.85rem; margin-top: 10px; }
 .help dd { margin: 4px 0 0 0; color: var(--ink-soft); }
 .help .choices { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -32,3 +32,9 @@ export function stampMod(el: HTMLElement, n: number): Promise<void> {
     { transform: "scale(1)", opacity: 1, filter: "brightness(1)" },
   ], { duration: 220 + k * 30, easing: "cubic-bezier(.2,.9,.3,1.2)" }));
 }
+
+// What resists a power, when it isn't the dodge everyone expects, and whether armour helps.
+export function resisted(p: { met_with?: string; armour_no_help?: boolean; status?: string }): string[] {
+  return [p.met_with && p.met_with !== "dexterity" ? `resisted with ${p.met_with.slice(0, 3).toUpperCase()}` : "", p.armour_no_help ? "armour no help" : "",
+    p.status === "stun" ? "stuns" : p.status === "poison" ? "poisons" : ""].filter(Boolean);
+}

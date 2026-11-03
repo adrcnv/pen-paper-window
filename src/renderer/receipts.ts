@@ -97,7 +97,7 @@ export class Receipts {
       case "dice": {
         if (quiet) return;
         if (!r.sides || r.sides.length !== r.rolls.length || !r.rolls.length) {
-          box.append(chip("quiet", "⚂", `${r.expr} → ${r.rolls.join(" + ")} = `, h("b", null, String(r.total)), r.why ? h("span", { class: "why" }, r.why) : null));
+          box.append(chip("quiet", "⚂", `${r.expr} → ${r.rolls.join(" + ")} = `, h("b", null, String(r.total)), guardOff(r.total, r.guard), r.why ? h("span", { class: "why" }, r.why) : null));
           return sleep(250);
         }
         // every die in its shape: they tumble, land one after another, a
@@ -112,8 +112,10 @@ export class Receipts {
         });
         const flat = r.total - r.rolls.reduce((a, b) => a + b, 0);
         const total = h("b", { class: "dtotal" }, "…");
+        const off = guardOff(r.total, r.guard);
+        if (off) off.hidden = true;
         box.append(chip("quiet dice", "⚂", h("span", { class: "pips" }, ...dice.map((x) => x.d)),
-          flat ? h("span", { class: "flat" }, `${flat > 0 ? "+" : "−"}${Math.abs(flat)}`) : null, h("span", { class: "eq" }, "="), total,
+          flat ? h("span", { class: "flat" }, `${flat > 0 ? "+" : "−"}${Math.abs(flat)}`) : null, h("span", { class: "eq" }, "="), total, off,
           h("span", { class: "why" }, [r.why, r.expr].filter(Boolean).join(" · "))));
         const still = screen.mode === "off";
         if (!still) {
@@ -131,6 +133,7 @@ export class Receipts {
           if (!still) await sleep(Math.min(80, 640 / dice.length));
         }
         total.textContent = String(r.total);
+        if (off) off.hidden = false;
         if (!still) total.animate([{ transform: "scale(1.5)", filter: "brightness(1.8)" }, { transform: "none", filter: "none" }], { duration: 300, easing: "cubic-bezier(.2,.9,.3,1.3)" });
         if (!still && dice.some((x) => x.d.classList.contains("max"))) {
           const at = centre(dice.find((x) => x.d.classList.contains("max"))!.d);
@@ -430,6 +433,13 @@ function ring(at: { x: number; y: number }, el: HTMLElement, color: string, reac
              { transform: `translate(-50%, -50%) scale(${reach * 0.45})`, opacity: 0.8, offset: 0.25 },
              { transform: `translate(-50%, -50%) scale(${reach})`, opacity: 0, borderWidth: "1px" }],
     { duration: 480, easing: "cubic-bezier(.1,.7,.3,1)" }).finished.then(() => o.remove(), () => o.remove());
+}
+
+// What the guard of whoever was struck took off, and what got through.
+function guardOff(total: number, guard?: number): HTMLElement | null {
+  if (!guard) return null;
+  const left = total - guard;
+  return h("span", { class: "guard-off" }, `− ${guard} guard = `, h("b", null, String(left)), left ? null : " · turned");
 }
 
 function chip(kind: string, icon: string, ...rest: (Node | string | null)[]): HTMLElement {

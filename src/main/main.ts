@@ -339,6 +339,8 @@ app.whenReady().then(() => {
   ipcMain.handle("harness:character-make", (_e, choice: CharacterChoice) => asked(session?.makeCharacter(choice)));
   ipcMain.handle("harness:character-bring", (_e, run: unknown) => asked(session?.bringCharacter(String(run ?? ""))));
   ipcMain.handle("harness:begin", (_e, tell: string) => { session?.begin(String(tell)); });
+  ipcMain.handle("harness:equip", (_e, item: string, takeOff: boolean) =>
+    asked(session?.equip(String(item), takeOff === true).then((out) => ({ ...out, board: session?.current() ?? undefined }))));
   ipcMain.handle("harness:level", () => asked(session?.levelOptions()));
   ipcMain.handle("harness:level-choose", (_e, picks: LevelPick[]) =>
     asked(session?.chooseLevel(Array.isArray(picks) ? picks : []).then((out) => ({ ...out, board: session?.current() ?? undefined }))));

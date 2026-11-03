@@ -28,6 +28,7 @@ const bridge: Bridge = {
   begin: (tell) => ipcRenderer.invoke("harness:begin", tell),
   levelOptions: () => ipcRenderer.invoke("harness:level"),
   chooseLevel: (picks) => ipcRenderer.invoke("harness:level-choose", picks),
+  equip: (item, takeOff) => ipcRenderer.invoke("harness:equip", item, takeOff),
   beginAgain: (how) => ipcRenderer.invoke("harness:begin-again", how),
   toMenu: () => ipcRenderer.invoke("harness:to-menu"),
   supporters: () => ipcRenderer.invoke("harness:supporters"),

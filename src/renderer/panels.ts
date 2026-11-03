@@ -1,9 +1,10 @@
 import type { DmChoice, Settings } from "../core/bridge.ts";
-import type { Atlas, Board, Looks, Lore, Power, Rarity, Stance, Status } from "../core/protocol.ts";
+import type { Atlas, Board, Looks, Lore, Power, Rarity, Sheet, Stance, Status } from "../core/protocol.ts";
 import { $, h } from "./dom.ts";
-import { modClass, signed } from "./mods.ts";
+import { modClass, resisted, signed } from "./mods.ts";
 import { ansiToNodes } from "./ansi.ts";
 import { atlasView } from "./atlas.ts";
+import { chartPlate, chartView } from "./chart.ts";
 import { still } from "./story.ts";
 import { restart } from "./fx/screen.ts";
 import { rarityClass } from "./flair.ts";
@@ -36,6 +37,7 @@ export class Panels {
   settings: Settings | null = null; // the window's settings, changed from the help tab
   onSettings: ((patch: Partial<Settings>) => void) | null = null;
   onMenu: (() => void) | null = null; // back to the launch menu
+  onEquip: ((item: string, takeOff: boolean) => void) | null = null; // something carried put on or taken off
   private dmPick: { get: () => Promise<DmChoice>; set: (model: string, effort: string) => Promise<{ ok: true; label: string } | { error: string }> } | null = null;
   private picking: DmChoice | null = null; // the DM's model being chosen
   private pickNote = "";
@@ -228,6 +230,8 @@ export class Panels {
       case "scene": {
         const s = b.scene!;
         const out: Node[] = [h("h2", null, s.place ?? ""), h("div", { class: "sub" }, [s.town !== s.place ? s.town : null, s.open].filter(Boolean).join(" · "))];
+        const chart = chartView(s, () => this.openChart());
+        if (chart) out.push(chart);
         if (s.description) out.push(h("p", { class: "desc" }, s.description));
         const state = Object.entries(s.state ?? {}).flatMap(([k, v]) => { const said = words(v); return said ? [`${k.replace(/_/g, " ")}: ${said}`] : []; });
         if (state.length) out.push(h("ul", null, ...state.map((line) => h("li", { class: "muted" }, line))));
@@ -238,7 +242,7 @@ export class Panels {
         const turn = b.status?.turn;
         if (turn?.order.length) out.push(h("h3", null, `the fight · round ${turn.round}`), h("div", { class: "initiative" },
           ...turn.order.map((t) => h("span", { class: `init${t.gone ? " gone" : ""}${t.up ? " up" : ""}${t.you ? " you" : ""}` },
-            h("b", null, String(t.roll)), ` ${t.name}`))));
+            h("b", null, String(t.roll)), t.gear ? h("span", { class: "init-gear", title: "what they wear and hold added to the roll" }, ` (${signed(t.gear)})`) : null, ` ${t.name}`))));
         out.push(h("h3", null, "here"));
         out.push(s.people.length
           ? h("ul", null, ...s.people.map((p) => opens(h("li", null, dot(p.stance ?? "neutral", !p.stance),
@@ -248,8 +252,8 @@ export class Panels {
           : h("p", { class: "empty" }, "No one else."));
         if (s.things.length) out.push(h("h3", null, "lying about"), h("ul", null, ...s.things.map((t) => opens(h("li", null, thing(t.name, t.rarity), t.has_writing ? h("span", { class: "muted" }, "(written in)") : null), fightsView(t.fights)))));
         if (s.wares.length) out.push(h("h3", null, "for sale"), h("ul", null, ...s.wares.map((w) => opens(h("li", null, thing(w.name, w.rarity, false), h("span", { class: "price" }, w.price)), fightsView(w.fights)))));
-        if (s.ways.length) out.push(h("h3", null, "ways"), h("ul", null, ...s.ways.map((w) => h("li", null, h("span", { class: "place" }, w.name), w.kept_by ? h("span", { class: "muted" }, w.kept_by) : null))));
-        if (s.beyond.length) out.push(h("h3", null, "beyond"), h("ul", null, ...s.beyond.map((o) => h("li", null, h("span", { class: "place" }, o.name), h("span", { class: "muted" }, o.way)))));
+        if (!s.chart && s.ways.length) out.push(h("h3", null, "ways"), h("ul", null, ...s.ways.map((w) => h("li", null, h("span", { class: "place" }, w.name), w.kept_by ? h("span", { class: "muted" }, w.kept_by) : null))));
+        if (!s.chart && s.beyond.length) out.push(h("h3", null, "beyond"), h("ul", null, ...s.beyond.map((o) => h("li", null, h("span", { class: "place" }, o.name), h("span", { class: "muted" }, o.way)))));
         return out;
       }
       case "sheet": {
@@ -258,9 +262,13 @@ export class Panels {
           h("h2", null, s.name), h("div", { class: "sub" }, `${s.class ?? ""} · level ${s.level}`),
           h("h3", null, "abilities"),
           h("div", { class: "stats" }, ...s.abilities.map((a) => h("div", { class: "stat" }, h("div", { class: "k" }, a.name.slice(0, 3).toUpperCase()), h("div", { class: "s" }, String(a.score)), h("div", { class: `m ${modClass(a.mod)}` }, signed(a.mod))))),
+          ...(s.guard != null ? [h("div", { class: "gear-line" },
+            h("span", { title: "what all you wear takes off a blow that lands" }, `guard ${s.guard}`), " · ",
+            h("span", { title: "what you add to the initiative roll: your Dexterity and what you wear and hold" }, `initiative ${signed(s.initiative ?? 0)}`),
+            ...(s.harm_to_come ? [" · ", h("span", { title: "harm still to fall on you by itself; a heal or a real rest ends it" }, `a wound at work, ${s.harm_to_come} to come`)] : []))] : []),
           ...(s.powers.length ? [h("h3", null, "powers"), h("ul", { class: "powers" }, ...s.powers.map(power))] : []),
           h("h3", null, "carrying"),
-          s.carrying.length ? h("ul", null, ...s.carrying.map((i) => opens(h("li", null, thing(i.name, i.rarity), i.left != null ? h("span", { class: "muted" }, `×${i.left}`) : null, i.has_writing ? h("span", { class: "muted" }, "(written in)") : null), fightsView(i.fights)))) : h("p", { class: "empty" }, "Nothing."),
+          s.carrying.length ? h("ul", null, ...[...s.carrying].sort((p, q) => Number(!!q.equipped) - Number(!!p.equipped)).map((i) => opens(h("li", null, thing(i.name, i.rarity), i.equipped ? h("span", { class: "muted", title: i.equipped === "main" ? "in the main hand" : i.equipped === "off" ? "in the off hand" : `worn as ${i.equipped}` }, "(equipped)") : null, i.left != null ? h("span", { class: "muted" }, `×${i.left}`) : null, i.has_writing ? h("span", { class: "muted" }, "(written in)") : null), this.itemMore(i)))) : h("p", { class: "empty" }, "Nothing."),
         ];
       }
       case "people": {
@@ -284,6 +292,19 @@ export class Panels {
       }
     }
     return [];
+  }
+
+  // What opens under something carried: how it fights, and equipping it or
+  // not.
+  private itemMore(i: Sheet["carrying"][number]): HTMLElement | null {
+    const fights = fightsView(i.fights);
+    if (!i.ref || !this.onEquip) return fights;
+    const b = h("button", { type: "button", class: "wear" }, i.equipped ? "unequip" : "equip");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onEquip?.(i.ref!, !!i.equipped);
+    });
+    return h("div", null, fights, b);
   }
 
   // The world as anyone in it knows it: how it began (true in it, and
@@ -377,6 +398,15 @@ export class Panels {
       .catch((e) => body.replaceChildren(h("p", { class: "empty" }, String(e?.message ?? e))));
   }
 
+  // The place the player is in, as a chart, over the story like the map.
+  openChart(): void {
+    const s = this.board?.scene;
+    if (!s?.chart) return;
+    const view = $("#mapview");
+    view.querySelector<HTMLElement>(".body")!.replaceChildren(chartPlate(s));
+    view.hidden = false;
+  }
+
   closeMap(): boolean {
     const view = $("#mapview");
     if (view.hidden) return false;
@@ -410,6 +440,7 @@ function power(p: Power): HTMLElement {
     p.now ?? p.dice ?? null,
     p.per_level ? `grows ${p.per_level} every ${p.every ?? 3} levels` : null,
     p.runs_on ? `on ${p.runs_on.slice(0, 3).toUpperCase()}` : null,
+    ...resisted(p),
   ].filter(Boolean).join(" · ");
   return h("li", { class: "power" },
     h("div", { class: "power-head" }, h("span", { style: "color: var(--power)" }, "✧"), h("span", { class: "power-name" }, p.name), h("span", { class: "uses" }, p.uses)),

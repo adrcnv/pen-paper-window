@@ -3,13 +3,14 @@ import type { Board, LevelAbility, LevelOptions, LevelPick } from "../core/proto
 import { h, settled, sleep } from "./dom.ts";
 import type { Particles } from "./fx/particles.ts";
 import type { Screen } from "./fx/screen.ts";
-import { modClass, modOf, signed, stampMod } from "./mods.ts";
+import { modClass, modOf, resisted, signed, stampMod } from "./mods.ts";
+import { clickAbility, clickScore, dropScore } from "./picks.ts";
 
 // What a new level brings, chosen here as the character was made: an
 // ability of the calling's to learn, or, every third level, a point on a
-// score in place of one, as many as the level gives. The server allows
-// each; this offers them and sends them. The DM hears of the choice with
-// the player's next words.
+// score in place of one, as many as the level gives. Clicked about freely
+// until taken. The server allows each; this offers them and sends them. The
+// DM hears of the choice with the player's next words.
 
 const ABBR: Record<string, string> = { strength: "STR", dexterity: "DEX", constitution: "CON", intelligence: "INT", wisdom: "WIS", charisma: "CHA" };
 
@@ -34,6 +35,7 @@ class LevelUp {
   private picks: LevelPick[] = [];
   private els: Record<string, HTMLElement> = {};
   private tiles = new Map<string, { score: HTMLElement; mod: HTMLElement; tile: HTMLElement; up: HTMLElement }>();
+  private chips = new Map<string, HTMLElement>();
 
   constructor(host: HTMLElement, o: LevelOptions, hooks: LevelHooks) {
     this.host = host;
@@ -68,10 +70,12 @@ class LevelUp {
 
   private card(a: LevelAbility): HTMLElement {
     const meta = [a.kind, a.dice ?? null, a.per_level ? `grows ${a.per_level} every ${a.every ?? 3} lvl` : null, a.uses ? `${a.uses}× a rest` : null,
-      a.runs_on ? `on ${ABBR[a.runs_on] ?? a.runs_on}` : null, a.from && a.from > 1 ? `from level ${a.from}` : null].filter(Boolean).join(" · ");
+      a.runs_on ? `on ${ABBR[a.runs_on] ?? a.runs_on}` : null, ...resisted(a),
+      a.from && a.from > 1 ? `from level ${a.from}` : null].filter(Boolean).join(" · ");
     const chip = h("button", { type: "button", class: "first", "data-id": a.id, title: a.what ?? "" },
       h("span", { class: "fname" }, a.name), h("span", { class: "fmeta" }, meta), a.what ? h("span", { class: "fwhat" }, a.what) : null);
     chip.addEventListener("click", () => this.learn(a.id, chip));
+    this.chips.set(a.id, chip);
     return chip;
   }
 
@@ -94,30 +98,31 @@ class LevelUp {
     return this.picks.filter((p) => "score" in p && p.score === name).length;
   }
 
-  private learn(id: string, chip: HTMLElement): void {
-    const at = this.picks.findIndex((p) => "ability" in p && p.ability === id);
-    if (at >= 0) this.picks.splice(at, 1);
-    else if (this.left() > 0) this.picks.push({ ability: id });
-    else return void chip.animate([{ transform: "translateX(-3px)" }, { transform: "translateX(3px)" }, { transform: "none" }], { duration: 180 });
-    const on = at < 0;
-    chip.classList.toggle("picked", on);
-    if (on) chip.animate([{ transform: "scale(1.06)" }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,.9,.3,1.3)" });
-    this.paint();
+  private budget() {
+    return { picks: this.o.picks, raises: this.o.raises ?? this.o.picks };
   }
 
-  // A point on a score, as many times as picks and its height allow;
+  private learn(id: string, chip: HTMLElement): void {
+    this.picks = clickAbility(this.picks, id, this.budget());
+    this.paint();
+    if (chip.classList.contains("picked")) chip.animate([{ transform: "scale(1.06)" }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,.9,.3,1.3)" });
+  }
+
+  // A point on a score, as many times as the level and its height allow;
   // right-click takes one back.
   private grow(name: string): void {
     const s = this.o.scores.find((x) => x.name === name)!;
     const t = this.tiles.get(name)!;
-    const raised = this.picks.filter((p) => "score" in p).length;
-    if (this.left() <= 0 || raised >= (this.o.raises ?? this.o.picks) || s.score + this.raisedBy(name) >= s.top) {
+    const had = this.raisedBy(name);
+    const next = clickScore(this.picks, name, s.score + had < s.top, this.budget());
+    if (next === this.picks) {
       t.tile.animate([{ transform: "translateX(-3px)" }, { transform: "translateX(3px)" }, { transform: "none" }], { duration: 180 });
       return;
     }
-    const before = modOf(s.score + this.raisedBy(name));
-    this.picks.push({ score: name });
+    const before = modOf(s.score + had);
+    this.picks = next;
     this.paint();
+    if (this.raisedBy(name) < had) return;
     const now = modOf(s.score + this.raisedBy(name));
     t.tile.animate([{ transform: "scale(1.12)" }, { transform: "scale(0.97)", offset: 0.6 }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.3)" });
     if (now !== before) {
@@ -128,10 +133,15 @@ class LevelUp {
   }
 
   private ungrow(name: string): void {
-    const at = this.picks.findIndex((p) => "score" in p && p.score === name);
-    if (at < 0) return;
-    this.picks.splice(at, 1);
+    const next = dropScore(this.picks, name);
+    if (next === this.picks) return;
+    this.picks = next;
     this.paint();
+  }
+
+  // Something chosen a moment ago, going back: it sinks, so the swap is seen.
+  private gave(el: HTMLElement): void {
+    if (this.hooks.screen.mode !== "off") el.animate([{ opacity: 0.45, transform: "scale(0.97)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "ease-out" });
   }
 
   private paint(): void {
@@ -144,11 +154,17 @@ class LevelUp {
       t.mod.className = modClass(m);
       t.mod.textContent = signed(m);
       t.up.textContent = by ? `+${by}` : s.score >= s.top ? "at its height" : `to ${s.top}`;
+      if (!by && t.tile.classList.contains("raised")) this.gave(t.tile);
       t.tile.classList.toggle("raised", by > 0);
       t.tile.classList.toggle("full", v >= s.top);
     }
+    for (const [id, chip] of this.chips) {
+      const on = this.picks.some((p) => "ability" in p && p.ability === id);
+      if (!on && chip.classList.contains("picked")) this.gave(chip);
+      chip.classList.toggle("picked", on);
+    }
     const left = this.left();
-    this.els.left.textContent = left ? `· choose ${left}` : "· chosen";
+    this.els.left.textContent = left ? `· choose ${left}` : "· chosen, click another to change it";
     const go = this.els.go as HTMLButtonElement;
     const was = go.disabled;
     go.disabled = left !== 0;
