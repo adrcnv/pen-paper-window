@@ -6,8 +6,8 @@ import { ClaudeCodeBackend, findClaude } from "../backends/claude-code.ts";
 import { CodexBackend, findCodex, isFile } from "../backends/codex.ts";
 import { ReplayBackend } from "../backends/replay.ts";
 import { Session, WINDOW, type Backend } from "../core/session.ts";
-import type { Choice, DmChoice, LaunchMenu, Settings, StartInfo } from "../core/bridge.ts";
-import type { Board, CharacterChoice, GameEvent, LevelPick, News, OwnWish } from "../core/protocol.ts";
+import type { Choice, DmChoice, LaunchMenu, RunStart, Settings, StartInfo } from "../core/bridge.ts";
+import type { Board, CharacterChoice, GameEvent, ItemDoes, LevelPick, News, OwnWish, RunMove } from "../core/protocol.ts";
 import { Account, connect, HttpWorld, news, ServerError } from "../world/http.ts";
 import { DEFAULTS, loadConfig, PLAY, saveDm, saveKeys, saveNewsSeen, saveSettings, type Config } from "./config.ts";
 import { selfUpdates, updateQuietly } from "./update.ts";
@@ -35,6 +35,11 @@ const readConfig = () => loadConfig(configPath(), process.env, app.isPackaged ? 
 let win: BrowserWindow | null = null;
 let session: Session | null = null;
 let connected: { config: Config; world: HttpWorld } | null = null;
+let running: HttpWorld | null = null; // a dungeon run's save, while one is played: no DM, no session
+// A run's character gone up into the story: that story is started next, and
+// its DM told who has come with its first turn.
+let nextStart: Choice | null = null;
+let arriving: { key: string; tell: string } | null = null;
 // Closing on a guest's run with a character in it asks first whether to
 // keep it (renderer/keeprun.ts); closing again while it asks just closes.
 let asking = false;
@@ -152,6 +157,10 @@ async function converse(config: Config, world: HttpWorld, board: Board): Promise
   }
   session?.cancel();
   session = new Session(backend, world, emit);
+  if (arriving && arriving.key === world.secret) {
+    session.tellFirst(arriving.tell);
+    arriving = null;
+  }
   session.open().catch((e) => emit({ type: "error", message: String(e?.message ?? e) }));
 }
 
@@ -163,10 +172,12 @@ const settingsOf = (config: Config): Settings => ({ speed: config.speed, fx: con
 async function menu(): Promise<LaunchMenu> {
   const config = readConfig();
   const settings = settingsOf(config);
-  if (!config.device) return { ok: true, settings, signedIn: false };
+  const next = nextStart ?? undefined;
+  nextStart = null;
+  if (!config.device) return { ok: true, settings, signedIn: false, next };
   try {
     const { runs, most, own, supporters } = await Account.runs(config.server, config.device);
-    return { ok: true, settings, signedIn: true, runs, most, own, supporters };
+    return { ok: true, settings, signedIn: true, runs, most, own, supporters, next };
   } catch (e) {
     if (e instanceof ServerError && e.status === 404) {
       saveKeys(configPath(), { device: "", run: "" });
@@ -197,6 +208,7 @@ async function whatsNew(): Promise<News> {
 async function start(choice: Choice): Promise<StartInfo> {
   const config = readConfig();
   const settings = settingsOf(config);
+  if (choice?.kind === "dungeon") return { ok: false, settings, server: config.server, error: "A dungeon run is begun with runStart." };
   try {
     let world: HttpWorld, board: Board, ended = false;
     if (choice?.kind === "run" || choice?.kind === "new") {
@@ -218,6 +230,50 @@ async function start(choice: Choice): Promise<StartInfo> {
     return { ok: false, settings, server: config.server, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+// A dungeon run, in a save of its own apart from any story's, so a story and
+// runs go on side by side: signed in, the account's (on every window it
+// signs in); else this window's, a guest's key. A run over begins again in
+// the same save (the server puts the world of the day back), so a guest's
+// key lasts as long as it is played; one the server no longer has (unplayed
+// a day) is replaced by a new guest's. No DM is started.
+async function runStart(): Promise<RunStart> {
+  const config = readConfig();
+  const settings = settingsOf(config);
+  session?.cancel();
+  session = null;
+  connected = null;
+  try {
+    if (config.device) {
+      const { run } = await Account.dungeon(config.server, config.device);
+      const mine = new HttpWorld(config.server, `${config.device}/${run}`);
+      const opened = await mine.dungeonOpen();
+      if (opened.error) throw new Error(opened.error);
+      running = mine;
+      return { ok: true, settings, server: config.server, run: opened.run ?? (opened.make_character ? { floor: 0, make_character: true, runs_left: opened.runs_left } : await mine.dungeon()) };
+    }
+    let world = config.dungeon ? new HttpWorld(config.server, config.dungeon) : null;
+    let out = world ? await world.dungeonOpen().catch((e) => {
+      if (e instanceof ServerError && e.status === 404) return null;
+      throw e;
+    }) : null;
+    if (!world || !out) {
+      const guest = await HttpWorld.guest(config.server);
+      saveKeys(configPath(), { dungeon: guest.key });
+      world = new HttpWorld(config.server, guest.key);
+      out = await world.dungeonOpen();
+    }
+    if (out.error) throw new Error(out.error);
+    running = world;
+    return { ok: true, settings, server: config.server, run: out.run ?? (out.make_character ? { floor: 0, make_character: true, runs_left: out.runs_left } : await world.dungeon()) };
+  } catch (e) {
+    return { ok: false, settings, server: config.server, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// Whoever the window makes a character or a level with: the story's
+// session, or a dungeon run's save.
+const maker = () => session ?? running;
 
 app.whenReady().then(() => {
   if (!process.env.HARNESS_DEV) Menu.setApplicationMenu(null);
@@ -258,8 +314,8 @@ app.whenReady().then(() => {
   ipcMain.handle("harness:supporters", async () => {
     const config = readConfig();
     try {
-      if (!config.device) throw new Error("This window isn't signed in.");
-      const { supporters } = await Account.runs(config.server, config.device);
+      // Signed in, as the account's runs name it; else as the world server's news does.
+      const supporters = config.device ? (await Account.runs(config.server, config.device)).supporters : (await news(config.server, app.getVersion())).supporters;
       if (!supporters || !/^https?:\/\//.test(supporters)) throw new Error("The world server gave no page to open.");
       await shell.openExternal(supporters);
       return { ok: true };
@@ -288,7 +344,7 @@ app.whenReady().then(() => {
     const mine = (signingIn = { cancelled: false });
     try {
       const config = readConfig();
-      const pairing = await Account.pair(config.server, config.secret);
+      const pairing = await Account.pair(config.server, config.secret, config.dungeon);
       if (!/^https?:\/\//.test(pairing.url)) throw new Error("The world server gave no page to open.");
       await shell.openExternal(pairing.url);
       const until = Date.now() + pairing.expires_in * 1000;
@@ -300,7 +356,8 @@ app.whenReady().then(() => {
           return null; // a blip: ask again
         });
         if (key) {
-          saveKeys(configPath(), { device: key });
+          // The guest's dungeon run is the account's now, or the account's own is played: either way by this key.
+          saveKeys(configPath(), { device: key, dungeon: "" });
           if (win) {
             if (win.isMinimized()) win.restore();
             win.focus();
@@ -333,17 +390,58 @@ app.whenReady().then(() => {
   ipcMain.handle("harness:lore", () => session?.lore().catch(() => null) ?? null);
   // Making the character: each a call to the world server, which keeps the rules.
   const asked = <T>(p: Promise<T> | undefined) => p?.catch((e) => ({ error: String(e?.message ?? e) })) ?? null;
-  ipcMain.handle("harness:character", () => asked(session?.character()));
-  ipcMain.handle("harness:character-roll", () => asked(session?.rollCharacter()));
-  ipcMain.handle("harness:character-reroll", (_e, ability: string) => asked(session?.rerollStat(String(ability))));
-  ipcMain.handle("harness:character-make", (_e, choice: CharacterChoice) => asked(session?.makeCharacter(choice)));
+  ipcMain.handle("harness:character", () => asked(maker()?.character()));
+  ipcMain.handle("harness:character-roll", () => asked(maker()?.rollCharacter()));
+  ipcMain.handle("harness:character-reroll", (_e, ability: string) => asked(maker()?.rerollStat(String(ability))));
+  ipcMain.handle("harness:character-make", (_e, choice: CharacterChoice) => asked(maker()?.makeCharacter(choice)));
   ipcMain.handle("harness:character-bring", (_e, run: unknown) => asked(session?.bringCharacter(String(run ?? ""))));
   ipcMain.handle("harness:begin", (_e, tell: string) => { session?.begin(String(tell)); });
   ipcMain.handle("harness:equip", (_e, item: string, takeOff: boolean) =>
     asked(session?.equip(String(item), takeOff === true).then((out) => ({ ...out, board: session?.current() ?? undefined }))));
-  ipcMain.handle("harness:level", () => asked(session?.levelOptions()));
+  ipcMain.handle("harness:use-item", (_e, item: unknown, does: unknown) =>
+    asked(["eat", "drink", "drop"].includes(String(does))
+      ? session?.useItem(String(item ?? ""), does as ItemDoes).then((out) => ({ ...out, board: session?.current() ?? undefined }))
+      : Promise.reject(new Error("Not something to do with it."))));
+  ipcMain.handle("harness:level", () => asked(maker()?.levelOptions()));
   ipcMain.handle("harness:level-choose", (_e, picks: LevelPick[]) =>
-    asked(session?.chooseLevel(Array.isArray(picks) ? picks : []).then((out) => ({ ...out, board: session?.current() ?? undefined }))));
+    asked(maker()?.chooseLevel(Array.isArray(picks) ? picks : []).then((out) => ({ ...out, board: session?.current() ?? undefined }))));
+  // A dungeon run's moves, each answered with the run as it stands.
+  const ran = <T>(go: (w: HttpWorld) => Promise<T>) => asked(running ? go(running) : Promise.reject(new Error("No dungeon run is open.")));
+  const DOES: ItemDoes[] = ["eat", "drink", "wield", "wear", "take_off", "drop", "buy"];
+  ipcMain.handle("harness:run-start", () => runStart());
+  ipcMain.handle("harness:run-view", () => ran((w) => w.dungeon()));
+  ipcMain.handle("harness:run-begin", () => ran((w) => w.dungeonStart()));
+  ipcMain.handle("harness:run-act", (_e, move: RunMove) => ran((w) => w.dungeonAct(runMove(move))));
+  ipcMain.handle("harness:run-take", (_e, item: unknown) => ran((w) => w.dungeonTake(String(item ?? ""))));
+  ipcMain.handle("harness:run-descend", () => ran((w) => w.dungeonDescend()));
+  ipcMain.handle("harness:run-item", (_e, item: unknown, does: unknown) =>
+    ran((w) => (DOES.includes(does as ItemDoes) ? w.item(String(item ?? ""), does as ItemDoes) : Promise.reject(new Error("Not something to do with it.")))));
+  ipcMain.handle("harness:run-again", () => ran((w) => w.dungeonOpen()));
+  // The run's character up into the story: a guest's into this window's
+  // story (a guest's made for it if there is none), a signed-in player's into
+  // a new playthrough, or in place of the one chosen when all are kept.
+  ipcMain.handle("harness:run-leave", (_e, choice: unknown) => ran(async (w) => {
+    const config = readConfig();
+    const asked = (choice && typeof choice === "object" ? choice : {}) as { replace?: unknown; confirm?: unknown };
+    let to: { story?: string; replace?: string; confirm?: boolean } = typeof asked.replace === "string" && asked.replace ? { replace: asked.replace } : {};
+    if (!config.device) {
+      let story = config.secret;
+      if (!story) {
+        story = (await HttpWorld.guest(config.server)).key;
+        saveKeys(configPath(), { secret: story });
+      }
+      to = { story, confirm: asked.confirm === true };
+    }
+    const out = await w.dungeonLeave(to);
+    if (out.left) {
+      const into = out.story?.run;
+      if (into) saveKeys(configPath(), { run: into });
+      nextStart = config.device && into ? { kind: "run", run: into } : { kind: "guest" };
+      if (out.tell) arriving = { key: config.device && into ? `${config.device}/${into}` : (to.story ?? ""), tell: out.tell };
+    }
+    return out;
+  }));
+  ipcMain.handle("harness:run-abandon", () => ran((w) => w.dungeonAbandon()));
   ipcMain.handle("harness:begin-again", (_e, how: string) => asked(session?.beginAgain(how === "start" ? "start" : "on")));
   // Back to the launch menu: the DM's turn under way stopped, the run let
   // go, and the page loaded afresh, which opens on the menu.
@@ -351,6 +449,7 @@ app.whenReady().then(() => {
     session?.cancel();
     session = null;
     connected = null;
+    running = null;
     win?.webContents.reload();
   });
   ipcMain.handle("harness:quit", () => {
@@ -367,3 +466,11 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => app.quit());
+
+// A move from the page, as the server takes it and nothing more.
+function runMove(m: RunMove): RunMove {
+  const str = (v: unknown) => String(v ?? "").slice(0, 200);
+  if (m?.do === "blow") return { do: "blow", at: str(m.at) };
+  if (m?.do === "working") return m.at ? { do: "working", ability: str(m.ability), at: str(m.at) } : { do: "working", ability: str(m.ability) };
+  return { do: "wait" };
+}

@@ -49,17 +49,41 @@ export class StreamReader {
     return out;
   }
 
-  private receipts(name: string, args: Json, r: Json): Receipt[] {
+  // What a tool's answer shows, by the tool: the DM's, or a dungeon run's
+  // move, whose answers are the same tools' (renderer/dungeon.ts).
+  receipts(name: string, args: Json, r: Json): Receipt[] {
     const me = this.you;
     const out: Receipt[] = [];
     // In a fight: a new round's order, and the foes who were up striking first.
-    if (r.turn && typeof r.turn === "object" && r.turn.new) out.push({ kind: "round", round: Number(r.turn.round), order: String(r.turn.order ?? "") });
-    if (r.turn && typeof r.turn === "object" && r.turn.lost_turn) out.push({ kind: "blows", blows: [{ text: String(r.turn.lost_turn), hit: true }] });
-    if (Array.isArray(r.struck_first) && r.struck_first.length) out.push({ kind: "blows", blows: blowsOf(r.struck_first) });
+    const begun: Receipt | null = r.turn && typeof r.turn === "object" && r.turn.new ? { kind: "round", round: Number(r.turn.round), order: String(r.turn.order ?? "") } : null;
+    const events: Json[] | null = Array.isArray(r.events) && r.events.length ? r.events : null;
+    if (begun && !events) out.push(begun);
+    // A turn lost to a stun is told after the turns that laid it, when they come as data.
+    const lost: Receipt | null = r.turn && typeof r.turn === "object" && r.turn.lost_turn ? { kind: "blows", blows: [{ text: String(r.turn.lost_turn), hit: true }] } : null;
+    if (lost && !events) out.push(lost);
+    if (r.turn && typeof r.turn === "object" && r.turn.acted_again) out.push({ kind: "blows", blows: [{ text: String(r.turn.acted_again), hit: false }] });
+    if (r.turn && typeof r.turn === "object" && Array.isArray(r.turn.braced)) out.push({ kind: "blows", blows: r.turn.braced.map((b: unknown) => ({ text: String(b), hit: false })) });
+    // A run's foes' turns come as data too (`events`): told from that, in place of the lines.
+    if (events) {
+      // The new round told where it began: after the turns that ended the last, before those that open it.
+      const opens = begun ? events.findIndex((e) => Number(e.round) >= (begun as { round: number }).round) : -1;
+      const at = begun ? (opens < 0 ? events.length : opens) : -1;
+      events.forEach((e, i) => {
+        if (i === at) out.push(begun!);
+        // A turn a stun took is said, not played.
+        out.push(e.lost_turn ? { kind: "blows", blows: [{ text: String(e.lost_turn), hit: true }] } : { kind: "turn" as const, ...e } as Receipt);
+      });
+      if (begun && at === events.length) out.push(begun);
+      if (lost) out.push(lost);
+    }
+    else if (Array.isArray(r.struck_first) && r.struck_first.length) out.push({ kind: "blows", blows: blowsOf(r.struck_first) });
     switch (name) {
       case "roll":
         if (r.dice) {
           out.push({ kind: "dice", expr: String(r.dice), rolls: (r.rolls ?? []).map(Number), total: Number(r.total), why: r.why, ...sided(r.sides) });
+        } else if (r.sent_back) {
+          // Sent back with no roll: there is no contest to show.
+          out.push({ kind: "blows", blows: riders(r) });
         } else {
           const blows = blowsOf(r.foes_strike ?? []);
           // A blow names its weapon (or the working a foe used) and the score it went on.
@@ -79,12 +103,15 @@ export class StreamReader {
             success: !!r.success, critical: !!r.critical, fumble: !!r.fumble, why: r.why, blows,
             ...(judged ? { edge, ...(turned ? { turned } : {}) } : {}),
             ...(r.blow ? { blow: true } : {}),
+            ...(r.their_total != null ? rolledOn(r) : {}),
           });
           if (r.damage != null) {
             out.push({ kind: "dice", expr: String(r.damage_dice ?? r.used ?? "harm"), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.rolled ?? r.damage),
                        why: r.used ? `${r.used} · harm` : "harm", ...sided(r.damage_sides), ...guarded(r) });
           }
           if (riders(r).length) out.push({ kind: "blows", blows: riders(r) });
+          // The player's blow dealt by the server: a foe brought down counts itself.
+          if (r.xp && Number(r.xp.gained) > 0) out.push({ kind: "xp", gained: Number(r.xp.gained), why: r.xp.why, level: r.xp.new_level ? Number(r.xp.level) : undefined });
           // A blow rolled at the player is dealt by its roll.
           if (r.your_hp && Number(r.damage) > 0) out.push({ kind: "hurt", who: me ?? "", you: true, amount: Number(r.damage), hp: String(r.your_hp),
                                     down: /, down/.test(String(r.dealt ?? "")), turnsOnYou: false });
@@ -96,6 +123,7 @@ export class StreamReader {
           out.push({ kind: "hurt", who: String(r.who), you: r.who === me, amount: Number(args.amount ?? 0), hp: String(r.hp ?? ""),
                      down: !!r.down, turnsOnYou: !!r.turns_on_you });
         }
+        if (r.feasted) out.push({ kind: "blows", blows: [{ text: String(r.feasted), hit: false }] });
         // A foe the player brought down counts itself.
         if (r.xp && Number(r.xp.gained) > 0) out.push({ kind: "xp", gained: Number(r.xp.gained), why: r.xp.why, level: r.xp.new_level ? Number(r.xp.level) : undefined });
         break;
@@ -122,8 +150,14 @@ export class StreamReader {
           out.push({ kind: "dice", expr: String(r.damage_dice ?? ""), rolls: (r.damage_rolls ?? []).map(Number), total: Number(r.rolled ?? r.damage),
                      why: String(r.ability), ...sided(r.damage_sides), ...guarded(r) });
         }
+        // A heal given back by the server (a run's, which has no DM): "5 (8/21)".
+        if (typeof r.healed === "string") {
+          const [, amount, hp] = r.healed.match(/^(\d+) \(([^)]+)\)/) ?? [];
+          if (Number(amount) > 0) out.push({ kind: "hurt", who: me ?? "", you: true, amount: -Number(amount), hp, down: false, turnsOnYou: false });
+        }
         if (Array.isArray(r.caught)) out.push({ kind: "blows", blows: r.caught.map(caughtBlow) });
         if (riders(r).length) out.push({ kind: "blows", blows: riders(r) });
+        if (r.xp && Number(r.xp.gained) > 0) out.push({ kind: "xp", gained: Number(r.xp.gained), why: r.xp.why, level: r.xp.new_level ? Number(r.xp.level) : undefined });
         break;
       case "choose_ability":
         if (r.raised) out.push({ kind: "raised", ability: String(r.raised), was: Number(r.was), now: Number(r.now) });
@@ -151,8 +185,17 @@ export class StreamReader {
         if (args.action === "open" && r.terms) out.push({ kind: "deal", terms: String(r.terms) });
         break;
     }
+    // A foe beaten to a quarter in a dungeon run: shooed off, or fighting on.
+    const wits = [r.wits, ...(Array.isArray(r.caught) ? r.caught.map((c: Json) => c.wits) : [])].filter(Boolean);
+    if (wits.length) out.push({ kind: "blows", blows: wits.map((w) => ({ text: String(w), hit: false })) });
     // Harm that goes on falls by itself, whatever the call.
     if (Array.isArray(r.still_at_work)) for (const b of r.still_at_work) out.push(...this.receipts("hurt", { amount: b.amount }, b));
+    if (Array.isArray(r.wore_off) && r.wore_off.length) out.push({ kind: "blows", blows: r.wore_off.map((w: unknown) => ({ text: `${w} wears off`, hit: false })) });
+    // What a working did to whoever worked it, gone wrong and paid. The die has shown the 1.
+    if (r.backlash) out.push({ kind: "backfire", text: told(r.backlash).replace(/^a natural 1, and /, ""), hurts: !/for nothing/.test(String(r.backlash)) });
+    if (r.cost) out.push({ kind: "paid", text: told(r.cost), hurts: /the blow is dealt/.test(String(r.cost)) });
+    // What would have killed someone, and a piece that shattered instead.
+    if (r.last_breath) out.push({ kind: "spared", text: String(r.last_breath), you: !!me && String(r.last_breath).startsWith(`${me}'s `) });
     // Whatever the call, a death comes after what led to it.
     if (r.turned_back) out.push({ kind: "turnedBack", text: String(r.turned_back), left: Number(r.lives_left ?? 0) });
     if (r.died) out.push({ kind: "died", name: me ?? "" });
@@ -160,23 +203,47 @@ export class StreamReader {
   }
 }
 
+// What the server says so the DM won't apply it again, which is nothing to the player.
+const told = (line: unknown): string => String(line).replace(/the (blow is dealt|healing is done): /g, "");
+
 // Foes' blows as the server tells them: a line each, a hit saying "hits for".
 function blowsOf(lines: unknown[]): Blow[] {
-  return lines.map((b) => ({ text: String(b).replace(/ \(person:\d+\)/, ""), hit: /hits for|loses their next turn/.test(String(b)) }));
+  return lines.flatMap((b) => {
+    // What went wrong for a foe stands apart from the blow it spoiled.
+    const [blow, wrong] = told(b).replace(/ \(person:\d+\)/, "").split("; a natural 1, and ");
+    const head = { text: blow, hit: !/: misses$|guard takes all|does not take| on themselves: /.test(blow) };
+    return wrong ? [head, { text: wrong, hit: false, wrong: true }] : [head];
+  });
 }
 
 // One of several a working caught: clear of it, or what it did to them.
 function caughtBlow(c: Json): Blow {
   if (!c.success) return { text: `${c.against} gets clear (${c.their_total})`, hit: false };
-  if (c.damage == null) return { text: c.stun ? String(c.stun) : `${c.against} is caught (${c.their_total})`, hit: !/does not take/.test(String(c.stun ?? "")) };
+  const left = c.stun ?? c.does;
+  if (c.damage == null) return { text: left ? String(left) : `${c.against} is caught (${c.their_total})`, hit: !/does not take/.test(String(left ?? "")) };
   const more = c.harm_to_come ? `, with ${c.harm_to_come} more to come from it` : (c.guard ? ` (${c.rolled} less ${c.guard} guard)` : "");
-  return { text: `${c.against}: hit for ${c.damage}${more}${c.stun ? `; ${c.stun}` : ""}`, hit: true };
+  return { text: `${c.against}: hit for ${c.damage}${more}${left ? `; ${left}` : ""}`, hit: true };
 }
 
 // What a working left on the one it landed on, beside its harm.
 function riders(r: Json): Blow[] {
-  return [...(r.stun ? [{ text: String(r.stun), hit: !/does not take/.test(String(r.stun)) }] : []),
+  // What helps is told as plainly as what it helps with; only what lands on someone shows as a hit.
+  const helps = r.kind === "buff" || r.kind === "utility";
+  return [...[r.stun, r.does].filter(Boolean).map((l) => ({ text: String(l), hit: !helps && !/does not take/.test(String(l)) })),
+    ...(r.drained ? [{ text: String(r.drained), hit: false }] : []),
+    ...(r.thorns ? [{ text: told(r.thorns), hit: true }] : []),
+    ...(r.sent_back ? [{ text: told(r.sent_back), hit: true }] : []),
+    ...(r.again ? blowsOf([r.again]) : []),
     ...(r.harm_to_come ? [{ text: `${r.harm_to_come} more to come from it`, hit: true }] : [])];
+}
+
+// A contest as a front end can lay it out: the score rolled on, with what,
+// at whom, the score they met it with and what they made of it.
+const SCORES = ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"];
+function rolledOn(r: Json): { score?: string; with?: string; vs?: string; theirScore?: string; beat?: number } {
+  const score = r.runs_on ?? (SCORES.includes(String(r.ability)) ? String(r.ability) : undefined);
+  const out = { score, with: r.used ?? r.with, vs: r.their_total != null ? r.against : undefined, theirScore: r.their_score, beat: r.their_total != null ? Number(r.their_total) : undefined };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v != null && v !== "")) as ReturnType<typeof rolledOn>;
 }
 
 // What the guard of whoever was struck took off a blow.

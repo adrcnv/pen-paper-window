@@ -1,4 +1,4 @@
-import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, GameEvent, LevelOptions, LevelPick, Lore, Made, News, OwnWish, OwnWorlds, Rolled, RunEntry, WorldCard } from "./protocol.ts";
+import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, GameEvent, ItemDoes, LeaveAnswer, LevelOptions, LevelPick, Lore, Made, News, OwnWish, OwnWorlds, Rolled, RunAnswer, RunEntry, RunMove, RunView, WorldCard } from "./protocol.ts";
 
 export type Speed = "off" | "fast" | "normal" | "slow";
 export type Fx = "full" | "calm" | "off";
@@ -12,8 +12,8 @@ export interface Settings {
 // so the account's runs, and for a supporter how their own worlds stand.
 // Nothing here asks for a guest: that waits for Play.
 export type LaunchMenu =
-  | { ok: true; settings: Settings; signedIn: false }
-  | { ok: true; settings: Settings; signedIn: true; runs: RunEntry[]; most: number; own?: OwnWorlds; supporters?: string }
+  | { ok: true; settings: Settings; signedIn: false; next?: Choice }
+  | { ok: true; settings: Settings; signedIn: true; runs: RunEntry[]; most: number; own?: OwnWorlds; supporters?: string; next?: Choice }
   | { ok: false; settings: Settings; server: string; error: string };
 
 // Who plays the DM and on what, as the player may change it from the
@@ -24,11 +24,16 @@ export type DmChoice =
   | { which: "replay" };
 
 // What the player chose to play: as a guest, a run on their account, or a
-// new run on it in one of today's worlds.
-export type Choice = { kind: "guest" } | { kind: "run"; run: string } | { kind: "new"; world?: string };
+// new run on it in one of today's worlds; or a dungeon run, with no DM.
+export type Choice = { kind: "guest" } | { kind: "run"; run: string } | { kind: "new"; world?: string } | { kind: "dungeon" };
 
 export type StartInfo =
   | { ok: true; settings: Settings; server: string; board: Board; dm: string; ended?: boolean } // ended: the last guest run was gone
+  | { ok: false; settings: Settings; server: string; error: string };
+
+// A dungeon run opened: its save is this window's own, apart from any story.
+export type RunStart =
+  | { ok: true; settings: Settings; server: string; run: RunView }
   | { ok: false; settings: Settings; server: string; error: string };
 
 // All a front end may ask of the shell around it. The Electron preload
@@ -73,6 +78,9 @@ export interface Bridge {
   // Something the player carries put on or taken off in the window; the DM
   // hears of it with the next words. The board as it stands after.
   equip(item: string, takeOff: boolean): Promise<(Chosen & { board?: Board }) | null>;
+  // Something carried eaten, drunk or dropped in the window (in a fight,
+  // that is the player's turn); the DM hears of it with the next words.
+  useItem(item: string, does: ItemDoes): Promise<(Chosen & { board?: Board }) | null>;
   // The run over: begin again from the world's first morning, or as
   // someone new in it as it stands. A new conversation follows.
   beginAgain(how: "start" | "on"): Promise<Begun | null>;
@@ -85,4 +93,19 @@ export interface Bridge {
   dm(): Promise<DmChoice>;
   setDm(model: string, effort: string): Promise<{ ok: true; label: string } | { error: string }>; // from the next turn
   onEvent(listener: (e: GameEvent) => void): void;
+
+  // A dungeon run: no DM, and every move a button. The run's save is this
+  // window's own (a guest's, kept apart from any story); its character is
+  // made with character() and the rest, its levels with levelOptions() and
+  // chooseLevel(). Every answer carries the run as it stands after.
+  runStart(): Promise<RunStart>;
+  runView(): Promise<RunView | { error: string } | null>;
+  runBegin(): Promise<RunAnswer>; // the character made: down to the first floor
+  runAct(move: RunMove): Promise<RunAnswer>;
+  runTake(item: string): Promise<RunAnswer>;
+  runDescend(): Promise<RunAnswer>;
+  runItem(item: string, does: ItemDoes): Promise<RunAnswer>;
+  runAgain(): Promise<RunAnswer>; // the run over: another, from the world's first morning
+  runLeave(choice?: { replace?: string; confirm?: boolean }): Promise<LeaveAnswer>; // the run's character up into the story
+  runAbandon(): Promise<RunAnswer>; // the run given up: over, today's count as it was
 }

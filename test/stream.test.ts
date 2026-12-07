@@ -196,6 +196,31 @@ test("a stun and a poison show beside the blow, and poison falling shows as a wo
   assert.deepEqual((held[1] as any).blows, [{ text: "Ken loses their next turn", hit: true }]);
 });
 
+test("what a working does shows beside it, and what wears off or was readied says so, whatever the call", () => {
+  const r = new StreamReader();
+  const got = receipts(r, toolRows("use_ability", { ability: "Dense Skin" }, { ability: "Dense Skin", kind: "buff", uses_left: 2, does: "Ken: takes 2 more off every blow, 2 turns",
+    drained: "Ken gets back 5", turn: { round: 1, braced: ["Hob readies Might: 5 more harm, 2 turns"] } }));
+  assert.deepEqual((got[0] as any).blows, [{ text: "Hob readies Might: 5 more harm, 2 turns", hit: false }]);
+  assert.deepEqual((got.at(-1) as any).blows, [{ text: "Ken: takes 2 more off every blow, 2 turns", hit: false }, { text: "Ken gets back 5", hit: false }]);
+  const over = receipts(r, toolRows("advance_time", { minutes: 30 }, { time: "day 2", wore_off: ["Dense Skin on Ken"] }));
+  assert.deepEqual((over.at(-1) as any).blows, [{ text: "Dense Skin on Ken wears off", hit: false }]);
+  const line = receipts(r, toolRows("use_ability", { ability: "Slow" }, { ability: "Slow", uses_left: 1, struck_first: ["Hob (person:9) with Slow: 14 against your 9: -2 to their initiative, 2 turns", "Ida (person:8) with a club: 3 against your 9: misses"] }));
+  assert.deepEqual((line[0] as any).blows.map((b: any) => b.hit), [true, false]);
+});
+
+test("a working sent back shows no contest, and a second action and health from a kill say so", () => {
+  const r = new StreamReader();
+  const back = receipts(r, toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Hob", blow: true, used: "Snare", roll: 12, total: 14, sent_back: "Ken's Mirror turns it back on Hob; Hob loses their next turn" }));
+  assert.equal(back.length, 1);
+  assert.deepEqual((back[0] as any).blows, [{ text: "Ken's Mirror turns it back on Hob; Hob loses their next turn", hit: true }]);
+  const twice = receipts(r, toolRows("use_ability", { ability: "Lance" }, { ability: "Lance", uses_left: 1, turn: { round: 2, acted_again: "Ken acts again this round, by Flurry" } }));
+  assert.deepEqual((twice[0] as any).blows, [{ text: "Ken acts again this round, by Flurry", hit: false }]);
+  const fed = receipts(r, toolRows("hurt", { who: "person:9", amount: 9 }, { who: "Hob", hp: "0/20", dead: true, feasted: "Ken gets back 6 from Feast" }));
+  assert.deepEqual((fed.find((x: any) => x.kind === "blows") as any).blows, [{ text: "Ken gets back 6 from Feast", hit: false }]);
+  const foe = receipts(r, toolRows("roll", { who: "person:9", against: "player", edge: 0 }, { who: "Hob", blow: true, with: "a club", runs_on: "strength", roll: 12, total: 14, against: "Ken", their_total: 9, success: true, again: "acting again by Frenzy: Hob (person:9) with a club: 3 against your 9: misses" }));
+  assert.deepEqual((foe.find((x: any) => x.kind === "blows") as any).blows, [{ text: "acting again by Frenzy: Hob with a club: 3 against your 9: misses", hit: false }]);
+});
+
 test("a turn the player lost to a stun is said, before the blows it let in", () => {
   const r = new StreamReader("Ken");
   const got = receipts(r, toolRows("roll", { against: "person:9", edge: 0 }, {
@@ -284,3 +309,84 @@ test("a contest must beat what the other side rolled, and says when the edge mad
   assert.equal((tied as any).turned, undefined, "ten beats nine without the edge");
 });
 
+test("what a working took from whoever worked it and what went wrong have receipts of their own, without what is said for the DM", () => {
+  const got = receipts(new StreamReader(), toolRows("use_ability", { ability: "Ash Bolt", against: "person:9" }, {
+    ability: "Ash Bolt", kind: "damage",
+    roll: { who: "Ken", ability: "wisdom", roll: 1, total: 3, against: "Hob", their_total: 12, success: false, fumble: "natural 1" },
+    backlash: "a natural 1, and Ash Bolt goes wrong: Hob gets back 8, for nothing; the healing is done: Hob is at 40/40",
+    cost: "Ken pays 2 of their health; the blow is dealt: Ken is at 30/40" }));
+  assert.deepEqual(got.find((x) => x.kind === "backfire"), { kind: "backfire", text: "Ash Bolt goes wrong: Hob gets back 8, for nothing; Hob is at 40/40", hurts: false });
+  assert.deepEqual(got.find((x) => x.kind === "paid"), { kind: "paid", text: "Ken pays 2 of their health; Ken is at 30/40", hurts: true });
+  const quiet = receipts(new StreamReader(), toolRows("use_ability", { ability: "Ash Bolt" }, { ability: "Ash Bolt", cost: "spends one token of ash: 3 left" }));
+  assert.deepEqual(quiet.find((x) => x.kind === "paid"), { kind: "paid", text: "spends one token of ash: 3 left", hurts: false });
+  const hurt = receipts(new StreamReader(), toolRows("roll", { against: "player" }, { who: "Hob", roll: 1, total: 3, against: "Ken", their_total: 9, success: false, used: "Hex", fumble: "natural 1",
+    backlash: "a natural 1, and Hex goes wrong: Hob takes 9; the blow is dealt: Hob is at 20/40" }));
+  assert.equal((hurt.find((x) => x.kind === "backfire") as any).hurts, true);
+});
+
+test("a foe's blow that missed and went wrong is still a miss", () => {
+  const got = receipts(new StreamReader(), toolRows("roll", { ability: "strength", against: "person:9" }, {
+    who: "Ken", ability: "strength", roll: 8, total: 10, against: "Hob", their_total: 15, success: false,
+    foes_strike: [ "Hob (person:9) with Hex: 4 against your 12: misses; a natural 1, and Hex goes wrong: Hob: -2 to land blows and workings, 2 turns" ] }));
+  const blows = (got.find((x) => x.kind === "check") as any).blows;
+  assert.equal(blows[0].hit, false);
+  assert.equal(blows[0].text, "Hob with Hex: 4 against your 12: misses");
+  assert.deepEqual(blows[1], { text: "Hex goes wrong: Hob: -2 to land blows and workings, 2 turns", hit: false, wrong: true });
+});
+
+test("a last breath is told whatever the call, and knows whose it was", () => {
+  const r = new StreamReader();
+  receipts(r, toolRows("create_character", {}, { name: "Ken", class: "Mage" }));
+  const mine = receipts(r, toolRows("hurt", { amount: 40 }, { who: "Ken", hp: "1/40", last_breath: "Ken's dented locket shatters, and what would have killed them leaves them at 1" }));
+  assert.equal((mine.find((x) => x.kind === "spared") as any).you, true);
+  const theirs = receipts(r, toolRows("hurt", { amount: 40 }, { who: "Hob", hp: "1/40", last_breath: "Hob's locket shatters, and what would have killed them leaves them at 1" }));
+  assert.equal((theirs.find((x) => x.kind === "spared") as any).you, false);
+});
+
+test("a run's foes' turns as data are told from that, in place of their lines; lines alone are told as before", () => {
+  const r = new StreamReader("Ken");
+  const line = "Hob (person:9) with a cudgel: 14 against your 12: hits for 3 (5 less 2 guard) (you are at 7/10)";
+  const turn = { by: "person:9", who: "Hob", at: "person:1", whom: "Ken", you: true, with: "a cudgel", total: 14, against: 12, landed: true, damage: 3, guard: 2, hp: [7, 10] };
+  const told = r.receipts("then", {}, { struck_first: [line], events: [turn] });
+  assert.deepEqual(told.map((x) => x.kind), ["turn"]);
+  assert.deepEqual(told[0], { kind: "turn", ...turn });
+  const old = r.receipts("then", {}, { struck_first: [line] });
+  assert.deepEqual(old.map((x) => x.kind), ["blows"], "an older server's answer");
+});
+
+test("a turn lost to a stun is told after the foe's turn that laid it", () => {
+  const r = new StreamReader("Ken");
+  const turn = { by: "person:9", who: "Hob", you: true, with: "Daze", working: true, verb_kind: "control", landed: true, laid: "Ken loses their next turn" };
+  const told = r.receipts("then", {}, { events: [turn], turn: { round: 3, lost_turn: "Ken was stunned, and that round went by before this move" } });
+  assert.deepEqual(told.map((x) => x.kind), ["turn", "blows"]);
+  const old = r.receipts("then", {}, { struck_first: ["Hob (person:9) with Daze: 14 against your 12: Ken loses their next turn"], turn: { round: 3, lost_turn: "went by" } });
+  assert.deepEqual(old.map((x) => x.kind), ["blows", "blows"], "an older server's lines keep their order");
+});
+
+test("a foe going at a round's end and again at the next's start is told with the new round between its turns", () => {
+  const r = new StreamReader("Ken");
+  const hit = (round: number) => ({ by: "person:9", who: "Hob", you: true, with: "a cudgel", landed: true, damage: 2, round });
+  const turn = { round: 4, new: true, order: "Hob (person:9) 17 (gone), Ken 9" };
+  assert.deepEqual(r.receipts("then", {}, { events: [hit(3), hit(4)], turn }).map((x) => x.kind), ["turn", "round", "turn"]);
+  assert.deepEqual(r.receipts("then", {}, { events: [hit(3)], turn }).map((x) => x.kind), ["turn", "round"], "nobody ahead in the new round");
+  assert.deepEqual(r.receipts("then", {}, { events: [hit(4)], turn }).map((x) => x.kind), ["round", "turn"]);
+});
+
+test("a run's heal given back shows as a heal after its dice; nothing gained, nothing shown", () => {
+  const r = new StreamReader("Ken");
+  const out = r.receipts("use_ability", {}, { ability: "Mend Flesh", kind: "heal", uses_left: 4, damage: 5, damage_dice: "1d6", damage_rolls: [5], damage_sides: [6], healed: "5 (8/21)" });
+  assert.deepEqual(out.map((x) => x.kind), ["power", "dice", "hurt"]);
+  assert.deepEqual(out[2], { kind: "hurt", who: "Ken", you: true, amount: -5, hp: "8/21", down: false, turnsOnYou: false });
+  assert.deepEqual(r.receipts("use_ability", {}, { ability: "Mend Flesh", kind: "heal", damage: 5 }).map((x) => x.kind), ["power", "dice"]);
+});
+
+test("a foe's turn a stun took is said in its place, not played as a turn", () => {
+  const r = new StreamReader("Ken");
+  const out = r.receipts("then", {}, {
+    turn: { round: 2, new: true, order: "Hob (person:9) 12 (gone), Ken 5", up: "Ken" },
+    events: [{ by: "person:8", who: "Ida", round: 1, lost_turn: "Ida is stunned, and their turn goes by" },
+             { by: "person:9", who: "Hob", round: 2, at: "person:1", whom: "Ken", you: true, with: "a club", roll: 14, total: 14, their_score: "dexterity", against: 9, landed: false, hp: [20, 30] }],
+  });
+  assert.deepEqual(out.map((x) => x.kind), ["blows", "round", "turn"]);
+  assert.deepEqual(out[0], { kind: "blows", blows: [{ text: "Ida is stunned, and their turn goes by", hit: true }] });
+});

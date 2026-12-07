@@ -26,6 +26,9 @@ const plan = process.env.SHOT_PLAN ? JSON.parse(fs.readFileSync(process.env.SHOT
 
 app.on("browser-window-created", (_e, win) => {
   log("window");
+  // SHOT_SIZE=1360x860: the window at that size (headless, it opens at its smallest).
+  const size = /^(\d+)x(\d+)$/.exec(process.env.SHOT_SIZE || "");
+  if (size) win.setSize(Number(size[1]), Number(size[2]));
   win.webContents.on("did-fail-load", (_e, code, desc) => log("fail", code, desc));
   win.webContents.on("console-message", (e) => log("page:", e.message));
   win.webContents.once("did-finish-load", async () => {

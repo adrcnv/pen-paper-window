@@ -1,7 +1,8 @@
 import type { DmChoice, Settings } from "../core/bridge.ts";
-import type { Atlas, Board, Looks, Lore, Power, Rarity, Sheet, Stance, Status } from "../core/protocol.ts";
+import type { Atlas, Board, ItemDoes, Looks, Lore, Power, Rarity, Sheet, Stance, Status } from "../core/protocol.ts";
 import { $, h } from "./dom.ts";
-import { modClass, resisted, signed } from "./mods.ts";
+import { modClass, signed } from "./mods.ts";
+import { chips, does, fightChips, price, spent, tally, uses } from "./facts.ts";
 import { ansiToNodes } from "./ansi.ts";
 import { atlasView } from "./atlas.ts";
 import { chartPlate, chartView } from "./chart.ts";
@@ -38,6 +39,7 @@ export class Panels {
   onSettings: ((patch: Partial<Settings>) => void) | null = null;
   onMenu: (() => void) | null = null; // back to the launch menu
   onEquip: ((item: string, takeOff: boolean) => void) | null = null; // something carried put on or taken off
+  onItem: ((item: string, does: ItemDoes) => void) | null = null; // something carried eaten, drunk or dropped
   private dmPick: { get: () => Promise<DmChoice>; set: (model: string, effort: string) => Promise<{ ok: true; label: string } | { error: string }> } | null = null;
   private picking: DmChoice | null = null; // the DM's model being chosen
   private pickNote = "";
@@ -243,6 +245,8 @@ export class Panels {
         if (turn?.order.length) out.push(h("h3", null, `the fight · round ${turn.round}`), h("div", { class: "initiative" },
           ...turn.order.map((t) => h("span", { class: `init${t.gone ? " gone" : ""}${t.up ? " up" : ""}${t.you ? " you" : ""}` },
             h("b", null, String(t.roll)), t.gear ? h("span", { class: "init-gear", title: "what they wear and hold added to the roll" }, ` (${signed(t.gear)})`) : null, ` ${t.name}`))));
+        if (s.pull) out.push(h("p", { class: "pull", title: "where what you wear pulls" }, s.pull));
+        for (const k of s.known_on_you ?? []) out.push(h("p", { class: "late", title: "what you wear, that folk here may know" }, k));
         out.push(h("h3", null, "here"));
         out.push(s.people.length
           ? h("ul", null, ...s.people.map((p) => opens(h("li", null, dot(p.stance ?? "neutral", !p.stance),
@@ -250,25 +254,32 @@ export class Panels {
               p.trade ? h("span", { class: "muted" }, p.trade) : null,
               p.held ? h("span", { class: "held-tag", title: p.held }, "⛓ held") : null), p.looks ? looksView(p.looks) : null)))
           : h("p", { class: "empty" }, "No one else."));
-        if (s.things.length) out.push(h("h3", null, "lying about"), h("ul", null, ...s.things.map((t) => opens(h("li", null, thing(t.name, t.rarity), t.has_writing ? h("span", { class: "muted" }, "(written in)") : null), fightsView(t.fights)))));
-        if (s.wares.length) out.push(h("h3", null, "for sale"), h("ul", null, ...s.wares.map((w) => opens(h("li", null, thing(w.name, w.rarity, false), h("span", { class: "price" }, w.price)), fightsView(w.fights)))));
+        if (s.things.length) out.push(h("h3", null, "lying about"), h("ul", null, ...s.things.map((t) => opens(h("li", null, thing(t.name, t.rarity), t.has_writing ? h("span", { class: "muted" }, "(written in)") : null), fightChips(t.fights)))));
+        if (s.wares.length) out.push(h("h3", null, "for sale"), h("ul", null, ...s.wares.map((w) => opens(h("li", null, thing(w.name, w.rarity, false), h("span", { class: "price" }, w.price)), fightChips(w.fights)))));
         if (!s.chart && s.ways.length) out.push(h("h3", null, "ways"), h("ul", null, ...s.ways.map((w) => h("li", null, h("span", { class: "place" }, w.name), w.kept_by ? h("span", { class: "muted" }, w.kept_by) : null))));
         if (!s.chart && s.beyond.length) out.push(h("h3", null, "beyond"), h("ul", null, ...s.beyond.map((o) => h("li", null, h("span", { class: "place" }, o.name), h("span", { class: "muted" }, o.way)))));
         return out;
       }
       case "sheet": {
         const s = b.sheet!;
+        const on = s.carrying.filter((i) => i.equipped);
+        const pack = s.carrying.filter((i) => !i.equipped);
+        const item = (i: Sheet["carrying"][number]) => opens(h("li", { class: "carried" }, thing(i.name, i.rarity),
+          i.left != null ? h("span", { class: "count" }, `×${i.left}`) : null, i.has_writing ? h("span", { class: "muted" }, "(written in)") : null,
+          i.equipped ? h("span", { class: "slot", title: i.equipped === "main" ? "in the main hand" : i.equipped === "off" ? "in the off hand" : `worn as ${i.equipped}` }, SLOT[i.equipped] ?? i.equipped) : null), this.itemMore(i));
         return [
           h("h2", null, s.name), h("div", { class: "sub" }, `${s.class ?? ""} · level ${s.level}`),
           h("h3", null, "abilities"),
           h("div", { class: "stats" }, ...s.abilities.map((a) => h("div", { class: "stat" }, h("div", { class: "k" }, a.name.slice(0, 3).toUpperCase()), h("div", { class: "s" }, String(a.score)), h("div", { class: `m ${modClass(a.mod)}` }, signed(a.mod))))),
-          ...(s.guard != null ? [h("div", { class: "gear-line" },
-            h("span", { title: "what all you wear takes off a blow that lands" }, `guard ${s.guard}`), " · ",
-            h("span", { title: "what you add to the initiative roll: your Dexterity and what you wear and hold" }, `initiative ${signed(s.initiative ?? 0)}`),
-            ...(s.harm_to_come ? [" · ", h("span", { title: "harm still to fall on you by itself; a heal or a real rest ends it" }, `a wound at work, ${s.harm_to_come} to come`)] : []))] : []),
+          ...(s.guard != null ? [h("div", { class: "tallies" },
+            tally("guard", String(s.guard), "what all you wear takes off a blow that lands", s.guard_parts),
+            tally("initiative", signed(s.initiative ?? 0), "what you add to the initiative roll", s.initiative_parts))] : []),
+          ...atWork(s),
+          ...(s.worn?.length ? [h("h3", null, "worn"), h("ul", { class: "worn-list" }, ...s.worn.map((w) => h("li", { title: "what it does while you wear it" }, thing(w.name, w.rarity), h("div", { class: "worn-does" }, w.does))))] : []),
           ...(s.powers.length ? [h("h3", null, "powers"), h("ul", { class: "powers" }, ...s.powers.map(power))] : []),
-          h("h3", null, "carrying"),
-          s.carrying.length ? h("ul", null, ...[...s.carrying].sort((p, q) => Number(!!q.equipped) - Number(!!p.equipped)).map((i) => opens(h("li", null, thing(i.name, i.rarity), i.equipped ? h("span", { class: "muted", title: i.equipped === "main" ? "in the main hand" : i.equipped === "off" ? "in the off hand" : `worn as ${i.equipped}` }, "(equipped)") : null, i.left != null ? h("span", { class: "muted" }, `×${i.left}`) : null, i.has_writing ? h("span", { class: "muted" }, "(written in)") : null), this.itemMore(i)))) : h("p", { class: "empty" }, "Nothing."),
+          ...(on.length ? [h("h3", null, "on you"), h("ul", { class: "gear" }, ...on.map(item))] : []),
+          h("h3", null, on.length ? "in the pack" : "carrying"),
+          pack.length ? h("ul", { class: "gear" }, ...pack.map(item)) : h("p", { class: "empty" }, "Nothing."),
         ];
       }
       case "people": {
@@ -297,14 +308,23 @@ export class Panels {
   // What opens under something carried: how it fights, and equipping it or
   // not.
   private itemMore(i: Sheet["carrying"][number]): HTMLElement | null {
-    const fights = fightsView(i.fights);
-    if (!i.ref || !this.onEquip) return fights;
-    const b = h("button", { type: "button", class: "wear" }, i.equipped ? "unequip" : "equip");
-    b.addEventListener("click", (e) => {
+    const fights = fightChips(i.fights);
+    const wear = i.ref && this.onEquip ? h("button", { type: "button", class: "wear" }, i.equipped ? "unequip" : "equip") : null;
+    wear?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.onEquip?.(i.ref!, !!i.equipped);
     });
-    return h("div", null, fights, b);
+    // Eaten, drunk or dropped, as the server allows each.
+    const acts = i.item && this.onItem ? (i.can ?? []).filter((d) => d === "eat" || d === "drink" || d === "drop").map((d) => {
+      const b = h("button", { type: "button", class: "wear" }, d);
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onItem?.(i.item!, d);
+      });
+      return b;
+    }) : [];
+    if (!wear && !acts.length) return fights;
+    return h("div", null, fights, h("div", { class: "item-acts" }, wear, ...acts));
   }
 
   // The world as anyone in it knows it: how it began (true in it, and
@@ -336,7 +356,8 @@ export class Panels {
       c.what ? h("p", { class: "lore-what" }, c.what) : null,
       h("ul", { class: "lore-list" }, ...c.abilities.map((a) => h("li", null,
         h("span", { class: "power-name" }, a.name),
-        h("span", { class: "muted" }, [a.from_level && a.from_level > 1 ? `from level ${a.from_level}` : null, a.kind].filter(Boolean).join(" · ")),
+        h("span", { class: "facts inline" }, a.kind ? h("span", { class: `fc kind k-${a.kind}` }, a.kind) : null,
+          a.from_level && a.from_level > 1 ? h("span", { class: "fc lv", title: `from level ${a.from_level}` }, `level ${a.from_level}`) : null),
         a.what ? h("div", { class: "power-what" }, a.what) : null))),
     ].filter(Boolean) as Node[], [c.runs_on ? `on ${c.runs_on.slice(0, 3).toUpperCase()}` : null, HARDY[c.hardiness ?? 0]].filter(Boolean).join(" · "), "calling")), `${l.callings.length}`));
     if (l.realms?.length) out.push(this.fold("Realms", l.realms.map((r) => h("div", { class: "realm" },
@@ -416,8 +437,6 @@ export class Panels {
 }
 
 export const HARDY: Record<number, string> = { 6: "slight", 8: "sturdy", 10: "hardy", 12: "very hardy" };
-const RANGE: Record<string, string> = { self: "on yourself", close: "within reach", near: "nearby", far: "at a distance" };
-const AREA: Record<string, string> = { blast_small: "a small burst", blast_large: "a wide burst", line_short: "a line", cone: "a cone" };
 
 // Free play's turns left; at none, when more come.
 function turnsLine(t: NonNullable<Status["turns"]>): HTMLElement {
@@ -430,22 +449,30 @@ export function clockAt(at: number): string {
   return new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-// A power: its name and uses left, a plain line of what it does in play,
-// then what it looks like as the world tells it.
+// A power: its name and uses left, its facts as chips, what it does, what
+// it asks and what comes of it going wrong, then what it looks like as the
+// world tells it.
 function power(p: Power): HTMLElement {
-  const does = [
-    p.kind,
-    p.range ? RANGE[p.range] ?? p.range : null,
-    p.area && p.area !== "self" ? AREA[p.area] ?? p.area.replace(/_/g, " ") : null,
-    p.now ?? p.dice ?? null,
-    p.per_level ? `grows ${p.per_level} every ${p.every ?? 3} levels` : null,
-    p.runs_on ? `on ${p.runs_on.slice(0, 3).toUpperCase()}` : null,
-    ...resisted(p),
-  ].filter(Boolean).join(" · ");
-  return h("li", { class: "power" },
-    h("div", { class: "power-head" }, h("span", { style: "color: var(--power)" }, "✧"), h("span", { class: "power-name" }, p.name), h("span", { class: "uses" }, p.uses)),
-    does ? h("div", { class: "muted" }, does) : null,
+  return h("li", { class: `power${spent(p.uses) ? " spent" : ""}` },
+    h("div", { class: "power-head" }, h("span", { class: "power-glyph" }, "✧"), h("span", { class: "power-name" }, p.name), uses(p.uses)),
+    chips(p), does(p), ...price(p),
     p.what ? h("div", { class: "power-what" }, p.what) : null);
+}
+
+// Where something is worn or held, in a word.
+const SLOT: Record<string, string> = { main: "in hand", off: "off hand", overshirt: "body", undershirt: "under", helmet: "head", pants: "legs",
+  gloves: "hands", shoes: "feet", neck: "neck", ring: "finger" };
+
+// What is at work on you, a row each: what holds and for how long, and harm
+// still to come. The server says each as "name (how long)".
+function atWork(s: Sheet): HTMLElement[] {
+  const rows = (s.under ?? []).map((u) => {
+    const m = u.match(/^(.*) \(([^()]*)\)$/);
+    return h("li", { title: "at work on you; it wears off by itself" }, h("span", { class: "aw-glyph" }, "✦"), h("span", { class: "aw-what" }, m ? m[1] : u), m ? h("span", { class: "aw-left" }, m[2]) : null);
+  });
+  if (s.harm_to_come) rows.push(h("li", { class: "harm", title: "harm still to fall on you by itself; a heal or a real rest ends it" },
+    h("span", { class: "aw-glyph" }, "☠"), h("span", { class: "aw-what" }, "a wound at work"), h("span", { class: "aw-left" }, `${s.harm_to_come} to come`)));
+  return rows.length ? [h("h3", null, "at work on you"), h("ul", { class: "at-work" }, ...rows)] : [];
 }
 
 // A line of a list that opens, on a click, onto what more there is to see
@@ -462,10 +489,6 @@ function opens(li: HTMLElement, more: HTMLElement | null): HTMLElement {
   return li;
 }
 
-// How a weapon harms or armour guards, as the world's rules have it.
-function fightsView(fights?: string): HTMLElement | null {
-  return fights ? h("div", { class: "fights" }, fights) : null;
-}
 
 const MEASURE_CLASS: Record<string, string> = { "no match for you": "m-low", "greener than you": "m-green", "your match": "m-even",
   "more seasoned than you": "m-high", "far beyond you": "m-beyond" };

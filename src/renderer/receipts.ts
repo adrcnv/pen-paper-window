@@ -1,4 +1,4 @@
-import type { Receipt } from "../core/protocol.ts";
+import type { FoeTurn, Receipt } from "../core/protocol.ts";
 import { h, settled, sleep } from "./dom.ts";
 import { modClass, modOf, signed, stampMod } from "./mods.ts";
 import type { Particles } from "./fx/particles.ts";
@@ -16,9 +16,11 @@ export interface ReceiptHooks {
   coins(delta: number): void;
   purse(): HTMLElement | null; // where coins fly to
   toTab(tab: "deals" | "sheet" | "people", from: Element | null, glyph: string, color: string): void; // something new for a tab flies to it
+  turn?(t: FoeTurn): void; // a foe's turn told, for the front end to show where it fell
+  cue?(id: string): void | Promise<void>; // a front end's own moment, reached: played before the next
 }
 
-const D20 = "50,4 93,28 93,72 50,96 7,72 7,28";
+export const D20 = "50,4 93,28 93,72 50,96 7,72 7,28";
 // Each die drawn in its own outline, so its size reads at a glance: a d4 a
 // triangle, a d6 a square, a d8 a diamond, a d10 a kite, a d12 a pentagon,
 // a d20 the hexagon. Odd sizes take the nearest.
@@ -26,13 +28,14 @@ const SHAPES: [number, string][] = [
   [4, "50,7 95,89 5,89"], [6, "13,13 87,13 87,87 13,87"], [8, "50,3 97,50 50,97 3,50"],
   [10, "50,3 95,42 50,97 5,42"], [12, "50,4 96,37 78,94 22,94 4,37"], [20, D20],
 ];
-const shapeOf = (sides: number) => (SHAPES.find(([n]) => sides <= n) ?? SHAPES[SHAPES.length - 1])[1];
+export const shapeOf = (sides: number) => (SHAPES.find(([n]) => sides <= n) ?? SHAPES[SHAPES.length - 1])[1];
 // What an edge of −2 to 4 says of the player's play.
 const PLAY: Record<number, string> = { [-2]: "nonsense", [-1]: "weak", 0: "fair", 1: "well placed", 2: "shrewd", 3: "cunning", 4: "inspired" };
 
 export class Receipts {
   private queue: Promise<void> = Promise.resolve();
   private hooks: ReceiptHooks;
+  private lastPower: string | null = null; // the working last named, so the roll under it need not name it again
   shown = true;
 
   constructor(hooks: ReceiptHooks) {
@@ -61,17 +64,23 @@ export class Receipts {
         const who = r.who ? `${r.who}: ` : "";
         const verdict = h("span", { class: `verdict ${r.success ? "yes" : "no"}` }, r.success ? "success" : "failure");
         const edge = r.edge ?? 0;
-        const total = h("b", null, String(r.total - edge));
+        // The roll and the sum stay hidden until the die lands, as the verdict does.
+        const rolled = h("span", null, "?");
+        const total = h("b", null, "?");
         const play = h("span", { class: "play-slot" });
         // what the roller adds, in its colour, stamped in once the die lands
         const mod = h("span", { class: modClass(r.mod) }, signed(r.mod));
         mod.style.opacity = "0";
-        const sum = h("span", { class: "sum" }, `${who}${cap(r.ability)} ${r.roll} `, mod, " ", play, "= ", total, ` vs ${r.against} · `);
-        box.append(h("div", { class: "chip check" }, die, h("span", null, sum, verdict, r.why ? h("div", { class: "why" }, r.why) : null)));
+        const sum = h("span", { class: "sum" }, `${who}${cap(r.ability)} `, rolled, " ", mod, " ", play, "= ", total, ` vs ${r.against} · `);
+        // Why it was rolled, unless the working just named above it says so.
+        const why = r.why && r.why !== this.lastPower ? r.why : null;
+        box.append(h("div", { class: "chip check" }, die, h("span", null, sum, verdict, why ? h("div", { class: "why" }, why) : null)));
         // The player's own roll takes its time; anyone else's is quicker.
         if (screen.mode === "off") face.textContent = String(r.roll);
         else await spin(die, face, r.roll, r.who == null ? 2000 : 1200);
         land(die, r.roll, screen.mode !== "off");
+        rolled.textContent = String(r.roll);
+        total.textContent = String(r.total - edge);
         mod.style.opacity = "";
         if (this.hooks.screen.mode !== "off") await stampMod(mod, r.mod);
         // Every weighing shows, but an ordinary try only on the player's own
@@ -190,6 +199,7 @@ export class Receipts {
         return sleep(250);
       }
       case "power":
+        this.lastPower = r.name;
         box.append(chip("power", "✧", h("span", { class: "v" }, r.learned ? `learned ${r.name}` : r.name), r.usesLeft != null ? h("span", { class: "why" }, `${r.usesLeft} left`) : null));
         return sleep(250);
       case "round": {
@@ -203,6 +213,24 @@ export class Receipts {
       case "blows":
         // the foes who were up strike before the turn taken
         for (const b of r.blows) await this.blow(box, b);
+        return;
+      case "turn": {
+        // a foe's turn, said plainly, the roll behind it after; where it fell is the front end's
+        const t = turnSaid(r);
+        box.append(h("div", { class: `chip blow ${t.hurts ? "hit" : "miss"}${r.you ? " at-you" : ""}` }, h("span", { class: "icon" }, r.working ? "✧" : "⚔"),
+          h("span", null, t.text, t.tail ? h("span", { class: "tail" }, ` ${t.tail}`) : null)));
+        if (r.wrong) box.append(h("div", { class: "chip blow warn" }, h("span", { class: "icon" }, "✸"), h("span", null, ...came(String(r.wrong).replace(/^a natural 1, and /, "")))));
+        this.hooks.turn?.(r);
+        if (t.hurts && r.you && !quiet) {
+          screen.slash();
+          screen.shake(r.hp && r.damage && r.damage >= r.hp[1] / 4 ? 10 : 6);
+          screen.wash("hurt");
+        }
+        await sleep(quiet ? 0 : 560);
+        return;
+      }
+      case "cue":
+        await this.hooks.cue?.(r.id);
         return;
       case "raised": {
         // a score grown: the old number gives way to the new, its modifier stamped
@@ -227,6 +255,21 @@ export class Receipts {
         screen.banner(r.name, r.cls ? `a ${r.cls}` : "", "born");
         box.append(chip("gold", "★", h("span", { class: "v" }, `${r.name}${r.cls ? `, ${r.cls}` : ""}`)));
         return sleep(600);
+      case "backfire": {
+        box.append(chip(r.hurts ? "bad" : "warn", "✸", h("span", { class: "v" }, ...came(r.text))));
+        if (!quiet && r.hurts) screen.shake(6);
+        return sleep(350);
+      }
+      case "paid":
+        box.append(chip(r.hurts ? "warn" : "quiet", "◌", r.text));
+        return sleep(200);
+      case "spared": {
+        // A last breath: on you, the whole screen knows it.
+        box.append(chip("gold turned", "✦", h("span", { class: "v" }, r.text)));
+        if (quiet || !r.you) return sleep(300);
+        screen.banner("A LAST BREATH", "what would have killed you leaves you standing", "turned");
+        return sleep(1400);
+      }
       case "turnedBack": {
         // A death, and the world turned back to before it: a life spent.
         if (quiet) return;
@@ -351,8 +394,8 @@ export class Receipts {
     await sleep(r.turned ? 300 : 140);
   }
 
-  private async blow(box: HTMLElement, b: { text: string; hit: boolean }): Promise<void> {
-    box.append(h("div", { class: `chip blow ${b.hit ? "hit" : "miss"}` }, h("span", { class: "icon" }, "⚔"), h("span", null, b.text)));
+  private async blow(box: HTMLElement, b: { text: string; hit: boolean; wrong?: boolean }): Promise<void> {
+    box.append(h("div", { class: `chip blow ${b.wrong ? "warn" : b.hit ? "hit" : "miss"}` }, h("span", { class: "icon" }, b.wrong ? "✸" : "⚔"), h("span", null, ...(b.wrong ? came(b.text) : [b.text]))));
     if (b.hit) {
       this.hooks.screen.slash();
       this.hooks.screen.shake(9);
@@ -379,7 +422,7 @@ export function faceTone(n: number): string {
 
 // A d20 thrown: it tumbles fast, slows face by face as it nears the one it
 // keeps, swelling a little, and teeters on the last few before it shows.
-async function spin(die: HTMLElement, face: HTMLElement, keep: number, ms: number): Promise<void> {
+export async function spin(die: HTMLElement, face: HTMLElement, keep: number, ms: number): Promise<void> {
   const turn = die.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 260, iterations: Infinity });
   let t = 0;
   let step = 40;
@@ -403,7 +446,7 @@ async function spin(die: HTMLElement, face: HTMLElement, keep: number, ms: numbe
 
 // The face kept: the die slams down and flashes in the colour of how good
 // it is, a ring going out from it.
-function land(die: HTMLElement, n: number, moving: boolean): void {
+export function land(die: HTMLElement, n: number, moving: boolean): void {
   const tone = faceTone(n);
   die.style.setProperty("--tone", tone);
   die.classList.add("toned");
@@ -424,7 +467,7 @@ function flash(el: HTMLElement): void {
 }
 
 // A ring of `color` thrown off `el` from `at`, spreading to `reach` times its size.
-function ring(at: { x: number; y: number }, el: HTMLElement, color: string, reach: number): void {
+export function ring(at: { x: number; y: number }, el: HTMLElement, color: string, reach: number): void {
   const r = el.getBoundingClientRect();
   const o = h("div", { class: "play-ring" });
   Object.assign(o.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${r.width}px`, height: `${r.height}px`, borderColor: color, boxShadow: `0 0 12px ${color}` });
@@ -442,11 +485,46 @@ function guardOff(total: number, guard?: number): HTMLElement | null {
   return h("span", { class: "guard-off" }, `− ${guard} guard = `, h("b", null, String(left)), left ? null : " · turned");
 }
 
+// "X goes wrong: this; that": what went wrong, then each thing that came of
+// it on a line; one thing alone stays on the line.
+function came(text: string): (string | HTMLElement)[] {
+  const i = text.indexOf(": ");
+  const parts = i < 0 ? [] : text.slice(i + 2).split("; ");
+  if (parts.length < 2) return [text];
+  return [`${text.slice(0, i)}:`, h("ul", { class: "came" }, ...parts.map((p) => h("li", null, p)))];
+}
+
+// A foe's turn in words someone new can follow: who did what to whom and
+// what came of it; the roll behind it as a tail. Whether it hurt someone.
+export function turnSaid(t: FoeTurn): { text: string; tail?: string; hurts: boolean } {
+  const self = t.at === t.by;
+  const whom = t.you ? "you" : self ? "themselves" : t.whom ?? "someone";
+  const their = t.you ? "your" : "their";
+  const w = t.with ?? "a blow";
+  const tail = t.total != null && t.against != null ? `(${t.total} against ${their} ${t.against})` : undefined;
+  if (t.sent_back) return { text: `${t.who} uses ${w}, and it is sent back: ${t.sent_back}`, hurts: true };
+  const helps = t.working && (t.verb_kind === "buff" || t.verb_kind === "utility" || t.healed);
+  if (helps) {
+    const on = self ? "" : ` on ${whom}`;
+    if (t.healed) return { text: `${t.who} uses ${w}${on}${t.damage ? `: ${t.damage} health back` : ""}`, hurts: false };
+    return { text: `${t.who} uses ${w}${on}${t.laid ? `: ${t.laid}` : ""}`, hurts: false };
+  }
+  if (!t.landed) {
+    return { text: t.working ? `${t.who} uses ${w} on ${whom}, and ${t.you ? "you get" : "they get"} clear` : `${t.who} swings ${w} at ${whom}, and misses`, tail, hurts: false };
+  }
+  if (t.damage != null) {
+    if (t.damage === 0) return { text: `${t.who}'s ${w} lands on ${whom}, but ${their} guard takes all of it`, tail, hurts: false };
+    const guard = t.guard ? ` (${their} guard took ${t.guard})` : "";
+    return { text: `${t.who} hits ${whom} with ${w} for ${t.damage}${guard}${t.laid ? `; ${t.laid}` : ""}`, tail, hurts: true };
+  }
+  return { text: `${t.who} uses ${w} on ${whom}${t.laid ? `: ${t.laid}` : ""}`, tail, hurts: t.held !== false };
+}
+
 function chip(kind: string, icon: string, ...rest: (Node | string | null)[]): HTMLElement {
   return h("div", { class: `chip ${kind}` }, h("span", { class: "icon" }, icon), ...rest);
 }
 
-function centre(el: Element): { x: number; y: number } {
+export function centre(el: Element): { x: number; y: number } {
   const r = el.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }

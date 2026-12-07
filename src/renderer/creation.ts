@@ -3,7 +3,8 @@ import type { Bringable, CallingOption, CharacterOptions, PeopleOption, Spread }
 import { h, settled, sleep } from "./dom.ts";
 import type { Particles } from "./fx/particles.ts";
 import type { Screen } from "./fx/screen.ts";
-import { modClass, modOf, resisted, signed, stampMod } from "./mods.ts";
+import { modClass, modOf, signed, stampMod } from "./mods.ts";
+import { card } from "./facts.ts";
 import { HARDY } from "./panels.ts";
 
 // The player makes their character here, before the DM says a word: their
@@ -38,6 +39,9 @@ export async function makeCharacter(host: HTMLElement, hooks: CreationHooks): Pr
 class Creation {
   private host: HTMLElement;
   private o: CharacterOptions;
+  // Characters from the account's other runs: a member's to bring, or anyone else's shown as a members' choice.
+  private get bringable() { return this.o.bring ?? this.o.bring_members ?? []; }
+  private get membersOnly() { return !this.o.bring && !!this.o.bring_members?.length; }
   private hooks: CreationHooks;
   private mode: "roll" | "spread" = "roll";
   private rolled: Record<string, number> | null;
@@ -117,9 +121,11 @@ class Creation {
     e.err = h("p", { class: "err" });
     const box = h("div", { class: "creation" },
       h("div", { class: "head" }, h("div", { class: "title" }, "Who sets out"), h("div", { class: "rule" })),
-      this.o.bring?.length ? h("section", { class: "bring" }, h("h3", null, "someone from another world"),
-        h("div", { class: "ways" }, ...this.o.bring.map((b) => this.bringCard(b))),
-        h("p", { class: "note" }, "They come as they are, with all they carry, however out of place here; nothing of their world comes with them, and their run there ends."),
+      this.bringable.length ? h("section", { class: "bring" }, h("h3", null, this.membersOnly ? "someone from another world · members" : "someone from another world"),
+        h("div", { class: "ways" }, ...this.bringable.map((b) => this.bringCard(b))),
+        h("p", { class: "note" }, this.membersOnly
+          ? "Members bring someone from another of their runs, as they are, with all they carry; nothing of their world comes with them, and their run there ends."
+          : "They come as they are, with all they carry, however out of place here; nothing of their world comes with them, and their run there ends."),
         h("h3", null, "or someone new")) : null,
       this.o.peoples?.length ? h("section", null, h("h3", null, "your people"), e.peoples) : null,
       h("section", null, h("h3", null, "what you were born with"), e.tiles, h("div", { class: "row" }, e.rollBtn, e.modeBtn), e.statsNote),
@@ -349,9 +355,7 @@ class Creation {
     chosen?.animate([{ transform: "scale(1.04)" }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.3)" });
     this.els.firsts.replaceChildren(...c.first.map((a) => {
       const chip = h("button", { type: "button", class: "first", "data-id": a.id, title: a.what },
-        h("span", { class: "fname" }, a.name),
-        h("span", { class: "fmeta" }, [a.kind, a.dice, a.per_level ? `grows ${a.per_level} every ${a.every ?? 3} lvl` : null, a.uses ? `${a.uses}× a rest` : null, ...resisted(a)].filter(Boolean).join(" · ")),
-        h("span", { class: "fwhat" }, a.what));
+        ...card(a.name, a, { what: a.what, extra: [a.uses ? h("span", { class: "fc uses-n" }, `${a.uses}× a rest`) : null] }));
       chip.addEventListener("click", () => this.pick(a.id, chip));
       return chip;
     }));
@@ -428,7 +432,12 @@ class Creation {
   // sure (their run there ends); pressed again, they come.
   private bringCard(b: Bringable): HTMLElement {
     const what = [b.glance, b.calling, `level ${b.level}`].filter(Boolean).join(" · ");
-    const card = h("button", { type: "button", class: "way" }, h("span", { class: "fname" }, b.name), h("span", { class: "fwhat" }, what)) as HTMLButtonElement;
+    const card = h("button", { type: "button", class: `way${this.membersOnly ? " members" : ""}` }, h("span", { class: "fname" }, b.name), h("span", { class: "fwhat" }, what)) as HTMLButtonElement;
+    // Shown to anyone signed in; brought by a member (the user, 2026-12-02): anyone else is shown what members get.
+    if (this.membersOnly) {
+      card.addEventListener("click", () => void this.hooks.bridge.supporters());
+      return card;
+    }
     let sure = false;
     card.addEventListener("click", async () => {
       if (!sure) {

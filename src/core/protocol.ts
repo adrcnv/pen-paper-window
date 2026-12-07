@@ -91,6 +91,8 @@ export interface Scene {
   chart?: ChartPlace; // a server from before the chart sends none
   road?: { between: string[]; water?: boolean; spot?: boolean }; // on a road between two towns, or a spot by it
   board?: { text: string; holds: number; done?: boolean }[]; // the town's bills, where the player stands at its board
+  pull?: string; // where a locket they wear pulls
+  known_on_you?: string[]; // what they wear that folk here know was taken from someone
 }
 
 // The place the player is in as a front end draws it, from the root down:
@@ -119,11 +121,17 @@ export interface Sheet {
   next_xp: number;
   abilities: { name: string; score: number; mod: number }[];
   powers: Power[];
+  worn?: { name: string; rarity?: Rarity; does: string }[]; // what the jewellery they wear does
   guard?: number; // what all they wear takes off a landed blow
   harm_to_come?: number; // what is still to fall on them by itself
+  under?: string[]; // what is at work on them, and for how long
   initiative?: number; // what they add to the initiative roll, Dexterity and gear
+  // what guard and initiative are made of: each part, and what does not count with why (a newer server)
+  guard_parts?: { what: string; n: number; not?: string }[];
+  initiative_parts?: { what: string; n: number; not?: string }[];
   // left: arrows still to loose; fights: its harm or guard; equipped: where it is worn or held; ref: it can be worn or held
-  carrying: { name: string; has_writing?: boolean; rarity?: Rarity; left?: number; fights?: string; equipped?: string; ref?: string }[];
+  // item: it, to use in the window; can: what may be done with it there (a newer server)
+  carrying: { name: string; has_writing?: boolean; rarity?: Rarity; left?: number; fights?: string; equipped?: string; ref?: string; item?: string; can?: ItemDoes[] }[];
 }
 
 // One of the character's abilities, under the name the world gave it, with
@@ -143,6 +151,8 @@ export interface Power {
   met_with?: string; // the score whoever it is aimed at resists it with
   armour_no_help?: boolean; // what they wear takes nothing off it
   status?: string; // what it leaves on them that the engine holds to: stun, poison
+  does?: string; // what it does, in words, with its numbers
+  price?: string[]; // what it takes from whoever works it, and what comes of it going wrong: a line each
 }
 
 export interface KnownPerson {
@@ -252,6 +262,7 @@ export interface Begun {
 export interface Blow {
   text: string;
   hit: boolean;
+  wrong?: boolean; // the working went wrong on whoever worked it
 }
 
 // Before there is a character, what the player chooses from (GET
@@ -266,7 +277,7 @@ export interface CallingOption {
   leans_on?: string; // the score its work leans on
   hardiness?: number; // its hit die
   carries?: string[]; // what it sets out with, by the world's names
-  first: { id: string; name: string; what: string; kind?: string; range?: string; uses?: number; dice?: string; per_level?: string; every?: number; met_with?: string; armour_no_help?: boolean; status?: string }[];
+  first: { id: string; name: string; what: string; price?: string[]; kind?: string; range?: string; uses?: number; dice?: string; per_level?: string; every?: number; met_with?: string; armour_no_help?: boolean; status?: string }[];
 }
 // How the six may be spread from points: a pool, the least, the most, and
 // each score's own most where a people leans.
@@ -308,7 +319,8 @@ export interface Bringable {
 
 export interface CharacterOptions {
   callings: CallingOption[];
-  bring?: Bringable[]; // a supporter's, from their other runs
+  bring?: Bringable[]; // a member's characters in their other runs, to bring
+  bring_members?: Bringable[]; // the same, for an account that isn't a member's: shown, brought by members only
   peoples?: PeopleOption[]; // a server from before peoples sends none
   picks: number;
   spread: Spread; // a human's
@@ -330,6 +342,7 @@ export interface CharacterChoice {
 export interface LevelAbility {
   id: string;
   name: string;
+  price?: string[]; // what it asks of whoever works it, and what comes of it going wrong
   what?: string;
   kind?: string;
   range?: string;
@@ -342,6 +355,7 @@ export interface LevelAbility {
   met_with?: string;
   armour_no_help?: boolean;
   status?: string;
+  does?: string;
 }
 export interface LevelOptions {
   level: number;
@@ -370,7 +384,8 @@ export interface Made {
 export type Receipt =
   | { kind: "check"; who: string | null; ability: string; roll: number; mod: number; total: number; against: string;
       success: boolean; critical: boolean; fumble: boolean; why?: string; blows: Blow[];
-      edge?: number; turned?: boolean; blow?: boolean } // edge: what the DM weighed the play behind the roll at (0 too); turned: it decided the roll
+      edge?: number; turned?: boolean; blow?: boolean; // edge: what the DM weighed the play behind the roll at (0 too); turned: it decided the roll
+      score?: string; with?: string; vs?: string; theirScore?: string; beat?: number } // the score rolled on, with what, at whom, the score they met it with and what they made
   | { kind: "dice"; expr: string; rolls: number[]; total: number; why?: string; sides?: number[]; guard?: number } // sides: each die's, beside its face; guard: what came off the total
   | { kind: "hurt"; who: string; you: boolean; amount: number; hp: string; down: boolean; turnsOnYou: boolean }
   | { kind: "coins"; delta: number; party: string; towardDebts: boolean }
@@ -385,8 +400,44 @@ export type Receipt =
   | { kind: "born"; name: string; cls: string }
   | { kind: "abilities"; scores: { name: string; score: number }[]; rerolled?: string; was?: number }
   | { kind: "deal"; terms: string }
+  | { kind: "backfire"; text: string; hurts: boolean } // a working gone wrong, on a natural 1 that failed
+  | { kind: "paid"; text: string; hurts: boolean } // what a working took from whoever worked it
+  | { kind: "spared"; text: string; you: boolean } // what would have killed someone, and a piece shattered instead
   | { kind: "turnedBack"; text: string; left: number } // a death, and the world turned back to the last checkpoint
-  | { kind: "died"; name: string }; // the last life spent
+  | { kind: "died"; name: string } // the last life spent
+  | ({ kind: "turn" } & FoeTurn) // a foe's turn in a run, as data (the server's `events`)
+  | { kind: "cue"; id: string }; // a front end's own moment in the sequence, by its name
+
+// A turn someone in a run's fight took (Toolbox#note_turn!): who, at whom,
+// with what, the roll against what met it, whether it landed, the harm and
+// what a guard took, what it laid, and where the one it was at stands after.
+export interface FoeTurn {
+  by: string;
+  round?: number; // the round the turn was in: a foe may go at a round's end and again at the next's start
+  who: string;
+  lost_turn?: string; // a stun took this turn: said in words, nothing else to it
+  at?: string;
+  whom?: string;
+  you?: boolean;
+  with?: string;
+  working?: boolean;
+  verb_kind?: string;
+  roll?: number; // the die thrown, and the score it was thrown on (none bare-handed)
+  runs_on?: string;
+  total?: number;
+  their_score?: string; // the score the one it was at met it with, and what they made of it
+  against?: number;
+  landed: boolean;
+  damage?: number;
+  guard?: number;
+  laid?: string;
+  held?: boolean; // false: it landed and did not hold (warded, or reeling only just now)
+  sent_back?: string;
+  healed?: boolean;
+  hp?: [number, number];
+  wrong?: string;
+  cost?: string;
+}
 
 // One of today's worlds, as a signed-in player chooses a new run from: a
 // story world (its own creation story and callings) or a classic one (the
@@ -441,6 +492,7 @@ export interface NewsItem {
 export interface News {
   news: NewsItem[];
   window?: { version: string; link?: string };
+  supporters?: string; // the site's page of what members get, for a window not signed in
 }
 
 export type GameEvent =
@@ -463,3 +515,171 @@ export type GameEvent =
   // The window is closing on a guest's run: keep it on an account first?
   | { type: "quitting"; hours: number }
   | { type: "error"; message: string };
+
+// A dungeon run (no DM): floor after floor of the world's own people, played
+// in the window by buttons. The run as the server tells it (GET
+// /client/dungeon), with every answer: the window draws it and keeps no
+// rule of its own.
+export interface RunView {
+  floor: number;
+  deepest?: number;
+  camp?: boolean; // a floor to rest on, with no fight
+  keeper?: boolean; // a floor kept by one stronger foe, and a cache after it
+  start?: boolean; // the character made, the run not yet begun
+  make_character?: boolean;
+  me?: RunMe;
+  foes?: RunFoe[];
+  fallen?: { name: string; ref: string; how: string }[];
+  fight?: { round: number; order: string[]; gone: string[] } | null;
+  loot?: { ref: string; name: string; rarity?: Rarity; heals?: number; fights?: string }[];
+  pedlar?: RunWare[]; // at a camp: what the pedlar sells, each at its price
+  can_descend?: boolean;
+  over?: boolean;
+  abandoned?: boolean; // given up, not fallen
+  gone?: boolean; // gone up into the story
+  member?: boolean; // the account's a member's: no daily runs to count, and up into the story at any time
+  runs_left?: number; // free play's runs left today
+}
+
+export interface RunMe {
+  name: string;
+  level: number;
+  hp: [number, number];
+  xp: number;
+  coins: number;
+  calling?: string;
+  carrying: RunItem[];
+  level_up?: number; // choices a new level brings, waiting
+  under?: string[]; // what is at work on them
+  at_work?: AtWork[]; // the same, each by what it does
+  sheet?: RunSheet;
+  strike?: { runs_on: string; met_with: string; lands?: number; dice?: string; arrows?: number }; // what a Strike rolls on, what meets it, what it adds to land, its harm, and arrows left for a bow
+  workings: RunWorking[];
+}
+
+// Something at work on someone, by what it does: the working it came of,
+// its verb and that verb's kind (buff, debuff, control, damage), the verb's
+// words with its numbers, and how long yet.
+export interface AtWork {
+  what: string;
+  verb: string;
+  kind?: string;
+  says: string;
+  left?: string;
+}
+
+// The run's sheet: the six scores, the guard and initiative each with what
+// makes them up, what the jewellery worn does.
+export interface RunSheet {
+  scores: { name: string; score: number; mod: number }[];
+  guard: number;
+  guard_parts?: { what: string; n: number; not?: string }[];
+  initiative: number;
+  initiative_parts?: { what: string; n: number; not?: string }[];
+  worn?: { name: string; rarity?: Rarity; does: string }[];
+}
+
+// What a working does in play, as the server says it (ClientApi#facts).
+export interface WorkingFacts {
+  kind?: string;
+  dice?: string;
+  now?: string;
+  per_level?: string;
+  every?: number;
+  range?: string;
+  area?: string;
+  runs_on?: string;
+  met_with?: string;
+  armour_no_help?: boolean;
+  status?: string;
+  does?: string;
+  price?: string[];
+  lands?: number; // what it adds to land, if it is aimed
+  adds?: number; // what its score adds to its harm, if it wounds
+}
+
+// Something carried, and what may be done with it.
+export type ItemDoes = "eat" | "drink" | "wield" | "wear" | "take_off" | "drop" | "buy";
+export interface RunItem {
+  ref: string;
+  name: string;
+  rarity?: Rarity;
+  equipped?: string; // where it is worn or held
+  weapon?: boolean;
+  heals?: number;
+  fights?: string; // how it harms or guards
+  can: ItemDoes[];
+}
+
+// Something the pedlar at a camp sells (bought with POST /item, do "buy").
+export interface RunWare {
+  ref: string;
+  name: string;
+  rarity?: Rarity;
+  heals?: number;
+  fights?: string;
+  left?: number; // how many in the lot
+  price: number;
+}
+
+export interface RunWorking extends WorkingFacts {
+  name: string;
+  verb?: string;
+  aimed: boolean; // at a foe; else on the player
+  left: number;
+  of: number;
+  what?: string; // how the world tells it
+  from?: boolean; // held in something worn
+  stock?: number; // what is left of what it spends (arrows, or the calling's own)
+}
+
+export interface RunFoe {
+  name: string;
+  ref: string;
+  level: number;
+  calling?: string;
+  trade?: string;
+  band?: string; // plain or read: how sharply they choose
+  chooses_by?: string;
+  legend?: boolean;
+  hp: [number, number];
+  under?: string[];
+  at_work?: AtWork[];
+  read?: FoeRead;
+}
+
+// A foe as the player can tell them, by their Intelligence: how good a read
+// it is, their calling and all they can do to a sharp mind, what they hold
+// and wear, what they were seen to use.
+export interface FoeRead {
+  eye?: string;
+  calling?: string;
+  wields?: { name: string; fights?: string };
+  wears?: string[];
+  scores?: { name: string; lo: number; hi: number }[];
+  workings?: (WorkingFacts & { name: string; seen?: boolean; aimed?: boolean })[];
+  knows_all?: boolean;
+}
+
+// A move's answer: what happened, as a tool's answer tells it (a blow is a
+// roll, a working use_ability, a wait pass_turn), with `then` what the foes
+// up next did, and the run as it stands after.
+export type RunMove = { do: "blow"; at: string } | { do: "working"; ability: string; at?: string } | { do: "wait" };
+export type RunAnswer = Record<string, any> & { error?: string; run?: RunView };
+
+// A run's character gone up into a story of its world (POST /dungeon/leave):
+// into a new playthrough on the account (`story.run`), or a guest's story made
+// anew in that world; `tell` for the DM's first turn there. Or why not: at a
+// pedlar's camp only, unless a member (`membership`, the site's page); an
+// account's playthroughs all kept (`full`, with them, to choose one to replace).
+export interface LeaveAnswer {
+  left?: true;
+  story?: { run?: string; world: string };
+  tell?: string;
+  error?: string;
+  full?: boolean;
+  runs?: RunEntry[];
+  membership?: string;
+  confirm?: true; // a guest's story has someone in it, who would be gone for good: asked again with confirm
+  replaces?: { name: string; calling: string | null; level: number };
+}

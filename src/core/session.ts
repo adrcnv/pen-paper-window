@@ -1,4 +1,4 @@
-import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, GameEvent, LevelOptions, LevelPick, Lore, Made, Paragraph, Rolled } from "./protocol.ts";
+import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, GameEvent, ItemDoes, LevelOptions, LevelPick, Lore, Made, Paragraph, Rolled } from "./protocol.ts";
 import { StreamReader } from "./stream.ts";
 
 // Whoever plays the DM. Today that is the player's own Claude Code
@@ -45,6 +45,7 @@ export interface World {
   levelOptions(): Promise<LevelOptions>;
   chooseLevel(picks: LevelPick[]): Promise<Chosen>;
   equip(item: string, takeOff: boolean): Promise<Chosen>;
+  item(item: string, does: ItemDoes): Promise<Chosen>;
   beginAgain(how: "start" | "on"): Promise<Begun>;
 }
 
@@ -200,6 +201,12 @@ export class Session {
     return true;
   }
 
+  // Who has come up into this story from a dungeon run, told unseen with
+  // the DM's first turn (the opening, in a conversation begun anew).
+  tellFirst(tell: string): void {
+    this.told.push(tell);
+  }
+
   // The character made in the window: the DM is told who they are, unseen
   // in the story, and sets the opening scene. The world as it stands now
   // first: it says whether there are turns left to play.
@@ -259,6 +266,18 @@ export class Session {
     if (out.tell) {
       this.told.push(out.tell);
       this.board = await this.world.board();
+    }
+    return out;
+  }
+
+  // Something carried eaten, drunk or dropped in the window: the same.
+  // Eaten in a fight, it was their turn: the blows that came first may end the run.
+  async useItem(item: string, does: ItemDoes): Promise<Chosen> {
+    const out = await this.world.item(item, does);
+    if (out.tell) {
+      this.told.push(out.tell);
+      this.board = await this.world.board();
+      if (this.board.run_over) this.emit({ type: "runOver", board: this.board });
     }
     return out;
   }

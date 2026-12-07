@@ -9,6 +9,7 @@ export interface Config extends Settings {
   secret: string; // a run's own key (a guest's, or the one-world server's secret)
   device: string; // this window's own key, once signed in to an account: it opens the account's runs
   run: string; // the account's run last played
+  dungeon: string; // the key of this window's dungeon runs: a guest's, apart from any story
   dm: string; // who plays the DM: "claude", "codex", or "auto" (Claude Code if installed, else Codex)
   model: string;
   effort: string;
@@ -24,7 +25,7 @@ export interface Config extends Settings {
 export const PLAY = "https://play.penandpaper.tech";
 
 export const DEFAULTS: Config = {
-  server: "http://127.0.0.1:8742", secret: "", device: "", run: "", dm: "auto", model: "claude-sonnet-5-5", effort: "high", claudePath: "",
+  server: "http://127.0.0.1:8742", secret: "", device: "", run: "", dungeon: "", dm: "auto", model: "claude-sonnet-5-5", effort: "high", claudePath: "",
   codexModel: "", codexEffort: "", codexPath: "", newsSeen: [],
   speed: "normal", fx: "full", receipts: true,
 };
@@ -46,7 +47,7 @@ export function loadConfig(path: string, env: NodeJS.ProcessEnv = process.env, d
 
 // Keys the server gave this window, and the run last played, kept for next
 // time. The file holds keys, so only its owner may read it.
-export function saveKeys(path: string, keys: Partial<Pick<Config, "secret" | "device" | "run">>): void {
+export function saveKeys(path: string, keys: Partial<Pick<Config, "secret" | "device" | "run" | "dungeon">>): void {
   write(path, keys);
 }
 

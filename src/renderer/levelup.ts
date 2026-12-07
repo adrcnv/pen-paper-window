@@ -3,7 +3,8 @@ import type { Board, LevelAbility, LevelOptions, LevelPick } from "../core/proto
 import { h, settled, sleep } from "./dom.ts";
 import type { Particles } from "./fx/particles.ts";
 import type { Screen } from "./fx/screen.ts";
-import { modClass, modOf, resisted, signed, stampMod } from "./mods.ts";
+import { modClass, modOf, signed, stampMod } from "./mods.ts";
+import { card } from "./facts.ts";
 import { clickAbility, clickScore, dropScore } from "./picks.ts";
 
 // What a new level brings, chosen here as the character was made: an
@@ -69,11 +70,8 @@ class LevelUp {
   }
 
   private card(a: LevelAbility): HTMLElement {
-    const meta = [a.kind, a.dice ?? null, a.per_level ? `grows ${a.per_level} every ${a.every ?? 3} lvl` : null, a.uses ? `${a.uses}× a rest` : null,
-      a.runs_on ? `on ${ABBR[a.runs_on] ?? a.runs_on}` : null, ...resisted(a),
-      a.from && a.from > 1 ? `from level ${a.from}` : null].filter(Boolean).join(" · ");
     const chip = h("button", { type: "button", class: "first", "data-id": a.id, title: a.what ?? "" },
-      h("span", { class: "fname" }, a.name), h("span", { class: "fmeta" }, meta), a.what ? h("span", { class: "fwhat" }, a.what) : null);
+      ...card(a.name, a, { what: a.what, extra: [a.uses ? h("span", { class: "fc uses-n" }, `${a.uses}× a rest`) : null, a.from && a.from > 1 ? h("span", { class: "fc lv" }, `level ${a.from}`) : null] }));
     chip.addEventListener("click", () => this.learn(a.id, chip));
     this.chips.set(a.id, chip);
     return chip;

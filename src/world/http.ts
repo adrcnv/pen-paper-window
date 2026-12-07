@@ -1,4 +1,4 @@
-import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, LevelOptions, LevelPick, Lore, Made, News, OwnWish, OwnWorlds, Paragraph, Rolled, RunEntry, WorldCard } from "../core/protocol.ts";
+import type { Atlas, Begun, Board, CharacterChoice, CharacterOptions, Chosen, ItemDoes, LevelOptions, LevelPick, LeaveAnswer, Lore, Made, News, OwnWish, OwnWorlds, Paragraph, Rolled, RunAnswer, RunEntry, RunMove, RunView, WorldCard } from "../core/protocol.ts";
 import type { World } from "../core/session.ts";
 
 // The world server over HTTP (bin/dm_mcp --http in the Harness repo): the DM
@@ -66,8 +66,15 @@ export class HttpWorld implements World {
     } catch (e) {
       throw new Error(`The world server at ${this.base} is not answering (${e instanceof Error ? e.message : e}).`);
     }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ServerError(res.status, `The world server said ${res.status}: ${(body as any).error ?? res.statusText}`);
+    // Refused at the door (too many moves), the answer is plain words.
+    const text = await res.text().catch(() => "");
+    let body: any;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { error: text.trim().slice(0, 200) || undefined };
+    }
+    if (!res.ok) throw new ServerError(res.status, `The world server said ${res.status}: ${body?.error ?? res.statusText}`);
     return body as T;
   }
 
@@ -144,6 +151,48 @@ export class HttpWorld implements World {
     return this.post<Begun>("/begin", { how });
   }
 
+  // A dungeon run, in this key's save (a guest's of its own).
+  dungeon(): Promise<RunView> {
+    return this.json<RunView>("/dungeon");
+  }
+
+  dungeonOpen(): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/open", {});
+  }
+
+  dungeonStart(): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/start", {});
+  }
+
+  dungeonAct(move: RunMove): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/act", move);
+  }
+
+  dungeonTake(item: string): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/take", { item });
+  }
+
+  dungeonDescend(): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/descend", {});
+  }
+
+  // The run given up.
+  dungeonAbandon(): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/dungeon/abandon", {});
+  }
+
+  // The run's character up into a story of its world: a guest's into their
+  // story (its key), a signed-in player's into a new playthrough, or in place
+  // of `replace` when the account's are all kept.
+  dungeonLeave(to: { story?: string; replace?: string; confirm?: boolean }): Promise<LeaveAnswer> {
+    return this.post<LeaveAnswer>("/dungeon/leave", to);
+  }
+
+  // Something carried, used: in a run, or in a story (whose DM is told with the next words).
+  item(item: string, does: ItemDoes): Promise<RunAnswer> {
+    return this.post<RunAnswer>("/item", { item, do: does });
+  }
+
   private post<T>(path: string, body: unknown): Promise<T> {
     return this.json<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   }
@@ -190,9 +239,16 @@ export const Account = {
     return (await ask<{ own: OwnWorlds }>(server, `/client/${device}/worlds`, wish)).own;
   },
 
-  // `guest` is the guest's key this window holds, if any: saying yes keeps its run too.
-  async pair(server: string, guest: string): Promise<Pairing> {
-    return ask(server, "/device", {}, guest ? { authorization: `Bearer ${guest}` } : {});
+  // `guest` is the guest's key this window holds, if any: saying yes keeps its
+  // run too, and `dungeon`'s run as the account's dungeon run.
+  async pair(server: string, guest: string, dungeon = ""): Promise<Pairing> {
+    return ask(server, "/device", dungeon ? { dungeon } : {}, guest ? { authorization: `Bearer ${guest}` } : {});
+  },
+
+  // The account's dungeon run, begun in the world of the day if it has none,
+  // played at /client/<device>/<run> like its playthroughs.
+  async dungeon(server: string, device: string): Promise<{ run: string }> {
+    return ask(server, `/client/${device}/dungeon`, {});
   },
 
   // This window's key once the player has said yes, or null while they haven't.

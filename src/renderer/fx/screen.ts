@@ -7,7 +7,8 @@ export class Screen {
 
   shake(px = 6, seconds = 0.45): void {
     if (this.mode !== "full") return;
-    const app = $("#app");
+    // In a run the story is hidden: the run's floor shakes instead.
+    const app = document.body.classList.contains("in-run") ? $("#run") : $("#app");
     app.style.setProperty("--shake", `${px}px`);
     app.style.setProperty("--shake-time", `${seconds}s`);
     restart(app, "shake");

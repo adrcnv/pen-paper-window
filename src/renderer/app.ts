@@ -1,5 +1,5 @@
 import type { Bridge, Choice, Fx, Settings } from "../core/bridge.ts";
-import type { Board, GameEvent } from "../core/protocol.ts";
+import type { Board, GameEvent, RunAnswer, RunView } from "../core/protocol.ts";
 import { $, h, sleep } from "./dom.ts";
 import { Sky, skyFor } from "./fx/sky.ts";
 import { Particles } from "./fx/particles.ts";
@@ -15,6 +15,7 @@ import { askToKeep } from "./keeprun.ts";
 import { showMenu } from "./menu.ts";
 import { showNews } from "./news.ts";
 import { askToSignIn } from "./signin.ts";
+import { playRun, type RunHooks } from "./dungeon.ts";
 
 // The page: the story on the left, the world beside it, the sky behind.
 // It speaks to the shell only through `window.harness` (core/bridge.ts).
@@ -38,6 +39,11 @@ panels.onMenu = () => void bridge.toMenu();
 panels.onEquip = async (item, takeOff) => {
   if (busy) return; // the DM's turn holds the world
   const out = await bridge.equip(item, takeOff);
+  if (out?.board) panels.update(out.board);
+};
+panels.onItem = async (item, does) => {
+  if (busy) return; // the DM's turn holds the world
+  const out = await bridge.useItem(item, does);
   if (out?.board) panels.update(out.board);
 };
 const flair = new Flair(particles);
@@ -373,10 +379,80 @@ async function boot(): Promise<void> {
   const menu = await bridge.menu();
   apply(menu.settings);
   if (!menu.ok) return offline(menu.server, menu.error);
+  // A run's character just gone up into the world: straight into their story.
+  if (menu.next) return start(menu.next);
   const chosen = showMenu($("#menu"), menu, { bridge, screen });
   // What's new, over the menu if it is still up when the server answers.
   bridge.news().then((news) => { if (document.body.classList.contains("at-menu")) showNews($("#news"), news, { bridge, screen }); }).catch(() => {});
-  start(await chosen);
+  const choice = await chosen;
+  if (choice.kind === "dungeon") return startRun();
+  start(choice);
+}
+
+// ── a dungeon run ──────────────────────────────────────────────────────
+
+// No DM and no story: the run's own screen over a lamp-lit sky, below the
+// world, red while a fight is on. Its character is made here first.
+async function startRun(): Promise<void> {
+  const info = await bridge.runStart();
+  apply(info.settings);
+  if (!info.ok) return offline(info.server, info.error);
+  document.body.classList.add("in-run");
+  enterRun(info.run);
+}
+
+const runHooks: RunHooks = {
+  bridge, particles, screen,
+  sky: (run) => runSky(run),
+  again: (run) => enterRun(run),
+  leave: () => void bridge.toMenu(),
+  // Gone up into the world: the window starts over, into their story (LaunchMenu.next).
+  up: () => void bridge.toMenu(),
+};
+
+// Free play's runs all run today: more tomorrow, or as a member.
+function noRunsLeft(): void {
+  const host = $("#run");
+  const menu = h("button", { type: "button", class: "quiet" }, "back to the menu");
+  menu.addEventListener("click", () => void bridge.toMenu());
+  const more = h("button", { type: "button", class: "member" }, "Run without a limit · members");
+  more.addEventListener("click", () => void bridge.supporters());
+  host.replaceChildren(h("div", { class: "run" }, h("div", { class: "run-over creation" },
+    h("div", { class: "head" }, h("div", { class: "title" }, "Today's runs are run"), h("div", { class: "rule" })),
+    h("p", { class: "lede" }, "Free play runs five a day into the Deep; more at midnight UTC. Members run without a limit."),
+    h("div", { class: "row end" }, menu, more))));
+  host.hidden = false;
+}
+
+function runSky(run: RunView): void {
+  const scene = run.keeper ? "crypt" : run.camp ? "cave" : ["cave", "mine", "ruin"][run.floor % 3];
+  const setting = { scene, open: false, seed: 7919 * (run.floor + 1) };
+  document.body.classList.add("backdrop");
+  sky.setBackdrop(setting, false);
+  sky.set(skyFor(0, "fair", false, !!run.foes?.length, setting));
+}
+
+function enterRun(run: RunView): void {
+  runSky(run);
+  if (run.make_character && run.runs_left === 0) return noRunsLeft();
+  if (!run.make_character) return void into(run.start ? null : run);
+  makeCharacter($("#creation"), {
+    bridge, particles, screen,
+    made: (_tell, name, calling) => {
+      screen.banner(name.toUpperCase(), `a ${calling}`, "born");
+      void into(null);
+    },
+  });
+}
+
+// The run as it stands; or, its character made, down to its first floor.
+async function into(run: RunView | null): Promise<void> {
+  if (run) return playRun($("#run"), run, runHooks);
+  const out: RunAnswer = await bridge.runBegin();
+  if (out.error && out.runs_left === 0) return noRunsLeft();
+  const now = out.run ?? (await bridge.runView());
+  if (!now || "error" in now) return offline("the world server", out.error ?? (now as { error?: string } | null)?.error ?? "The run could not begin.");
+  playRun($("#run"), now, runHooks, out.error ? undefined : out);
 }
 
 async function start(choice: Choice): Promise<void> {

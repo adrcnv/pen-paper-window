@@ -142,6 +142,13 @@ export function showMenu(host: HTMLElement, first: Extract<LaunchMenu, { ok: tru
       draw();
     };
 
+    // A dungeon run: no DM, floor after floor of the world's people, until the character falls.
+    const deep = (): HTMLButtonElement => {
+      const b = h("button", { type: "button", class: "deep", title: "No DM: floor after floor of this world's own people, until you fall" }, "A dungeon run") as HTMLButtonElement;
+      b.addEventListener("click", () => void choose({ kind: "dungeon" }));
+      return b;
+    };
+
     const body = (): HTMLElement => {
       if (forming && menu.signedIn && menu.own) return form(menu.own);
       if (worlds) {
@@ -158,9 +165,9 @@ export function showMenu(host: HTMLElement, first: Extract<LaunchMenu, { ok: tru
       if (!menu.signedIn) {
         const play = h("button", { type: "button", class: "primary go" }, "Play");
         play.addEventListener("click", () => void choose({ kind: "guest" }));
-        const own = h("button", { type: "button", class: "quiet" }, "A world of your own") as HTMLButtonElement;
+        const own = h("button", { type: "button", class: "member" }, "A world of your own") as HTMLButtonElement;
         own.addEventListener("click", () => void ownWorld(own));
-        return h("div", { class: "creation launch" }, h("div", { class: "head" }, h("div", { class: "title" }, "Pen and Paper"), h("div", { class: "rule" })), h("div", { class: "row centre" }, play),
+        return h("div", { class: "creation launch" }, h("div", { class: "head" }, h("div", { class: "title" }, "Pen and Paper"), h("div", { class: "rule" })), h("div", { class: "row centre" }, play, deep()),
           h("p", { class: "note" }, "As a guest, with nothing to sign up for. A guest's run is kept a day after its last turn; sign in to keep it for good. For players 18 and over."),
           h("div", { class: "row centre" }, own), asideView());
       }
@@ -187,12 +194,16 @@ export function showMenu(host: HTMLElement, first: Extract<LaunchMenu, { ok: tru
       });
       const fresh = menu.runs.length < menu.most ? h("button", { type: "button", class: runs.length ? "" : "primary go" }, "A new run") : null;
       fresh?.addEventListener("click", () => void pickWorld());
-      const own = !menu.own || (!menu.own.making && menu.own.left > 0) ? h("button", { type: "button", class: "quiet" }, "A world of your own") as HTMLButtonElement : null;
+      const own = !menu.own || (!menu.own.making && menu.own.left > 0) ? h("button", { type: "button", class: "member" }, "A world of your own") as HTMLButtonElement : null;
       own?.addEventListener("click", () => void ownWorld(own));
+      // Room for more runs, as a member: shown when there is none left.
+      const room = !fresh && menu.supporters ? h("button", { type: "button", class: "member" }, "Members keep 20") as HTMLButtonElement : null;
+      room?.addEventListener("click", () => void bridge.supporters());
       return h("div", { class: "creation launch" }, h("div", { class: "head" }, h("div", { class: "title" }, "Pen and Paper"), h("div", { class: "rule" })),
         runs.length ? h("section", null, h("h3", null, "Your runs"), h("div", { class: "ways" }, ...runs)) : null,
-        fresh || own ? h("div", { class: `row ${runs.length ? "end" : "centre"}` }, own, fresh) : null,
-        fresh ? null : h("p", { class: "note" }, `An account keeps ${menu.most} runs, and yours has that many.`),
+        h("div", { class: `row ${runs.length ? "end" : "centre"}` }, fresh, deep()),
+        fresh ? null : h("div", { class: "row end" }, h("p", { class: "note" }, `An account keeps ${menu.most} runs, and yours has that many.`), room),
+        own ? h("div", { class: `row ${runs.length ? "end" : "centre"}` }, own) : null,
         menu.own ? ownNote(menu.own) : asideView());
     };
 

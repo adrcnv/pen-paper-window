@@ -21,6 +21,7 @@ function world(boards: Board[]): World & { painted: string[] } {
     levelOptions: async () => ({ level: 2, picks: 1, abilities: [], scores: [] }),
     chooseLevel: async () => ({ tell: "At level 2 the player chose in the window: raised strength to 16." }),
     equip: async () => ({ tell: "The player, in the window: took off the plate." }),
+    item: async () => ({ tell: "The player, in the window: ate a barley loaf." }),
     beginAgain: async () => ({ begun: "in the world as it stands" }),
   };
 }
@@ -174,6 +175,18 @@ test("something put on in the window reaches the DM with the next words, once", 
   assert.match(out.tell ?? "", /took off the plate/);
   await s.turn("I wade in");
   assert.equal(inputs.at(-1), "The player, in the window: took off the plate.\n\nI wade in");
+  await s.turn("and on");
+  assert.equal(inputs.at(-1), "and on");
+});
+
+test("something eaten in the window reaches the DM with the next words, once", async () => {
+  const inputs: string[] = [];
+  const s = new Session(backend(true, inputs), world([day(1), day(1), day(1)]), () => {});
+  await s.open();
+  const out = await s.useItem("item:4", "eat");
+  assert.match(out.tell ?? "", /ate a barley loaf/);
+  await s.turn("I wade in");
+  assert.equal(inputs.at(-1), "The player, in the window: ate a barley loaf.\n\nI wade in");
   await s.turn("and on");
   assert.equal(inputs.at(-1), "and on");
 });
